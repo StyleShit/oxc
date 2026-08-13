@@ -6,7 +6,7 @@
 // 2. In JS without source maps, by parsing with `oxc-parser` and printing with this package.
 // 3. In JS with source maps, through the separately compiled maps-enabled build.
 //
-// The two must agree byte for byte. Both sides are given the same source text and the same `lang`
+// Each must agree byte for byte. Both sides are given the same source text and the same `lang`
 // and `sourceType`, and the addon derives its `SourceType` with `oxc_napi::get_source_type` -
 // the same function `oxc-parser` uses. So the two printers are handed the same AST and the only
 // things under test are printing and decoded source map positions and names.
