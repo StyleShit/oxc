@@ -436,6 +436,9 @@ fn test_fold_binary_expression() {
     test("var a, b; 'a' + +b", "var a, b; '' + +b"); // can be improved to "var a, b; +b"
     test_same("var a, b; a + ('' + b)");
     test("var a, b, c; a + ('' + (b === c))", "var a, b, c; a + ''");
+
+    test("0.1 + 0.2", "");
+    test_same("var a; a + ('' + foo())");
 }
 
 #[test]
