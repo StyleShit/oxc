@@ -593,9 +593,8 @@ All three generated outputs must agree byte for byte. Every decoded generated/or
 and optional original name from the maps build must also agree with Rust, including ordering and
 duplicate suppression.
 
-Both sides parse the same source text with the same `SourceType`, derived by the same function,
-so the only thing under test is the printing. Fixtures which do not parse cleanly are skipped,
-rather than passing quietly.
+Both sides parse the same source text with the same `SourceType`, derived by the same function.
+Fixtures which do not parse cleanly are skipped, rather than passing quietly.
 
 Every fixture is checked in **both `preserveParens` modes**. They are different paths through the printer -
 with the wrappers present it must decide what to re-emit, without them it must re-derive every parenthesis
