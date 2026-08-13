@@ -87,21 +87,38 @@ class SourceMapCollector implements SourceMapGenerator {
 }
 
 /**
+ * Split source text on every ECMAScript line terminator and retain each line's UTF-16 start offset.
+ */
+export function getEcmaScriptLineTable(sourceText: string): {
+  lines: string[];
+  lineStarts: number[];
+} {
+  const lines: string[] = [];
+  const lineStarts = [0];
+  let lineStart = 0;
+
+  for (let index = 0; index < sourceText.length; index++) {
+    const char = sourceText.charCodeAt(index);
+    if (char !== 10 && char !== 13 && char !== 0x2028 && char !== 0x2029) continue;
+
+    lines.push(sourceText.slice(lineStart, index));
+    if (char === 13 && sourceText.charCodeAt(index + 1) === 10) index++;
+    lineStart = index + 1;
+    lineStarts.push(lineStart);
+  }
+
+  lines.push(sourceText.slice(lineStart));
+  return { lines, lineStarts };
+}
+
+/**
  * Add ESTree `loc` data to every AST node from its UTF-16 `start` / `end` offsets.
  *
  * `oxc-parser` deliberately does not materialize `loc`; the JavaScript code generator accepts ASTs
  * from parsers which do. Source maps therefore need the same positions synthesized for conformance.
  */
 export function addSourceLocations(program: Program, sourceText: string): void {
-  const lineStarts = [0];
-  for (let index = 0; index < sourceText.length; index++) {
-    const char = sourceText.charCodeAt(index);
-    if (char === 13 && sourceText.charCodeAt(index + 1) === 10) {
-      lineStarts.push(++index + 1);
-    } else if (char === 10 || char === 13 || char === 0x2028 || char === 0x2029) {
-      lineStarts.push(index + 1);
-    }
-  }
+  const { lineStarts } = getEcmaScriptLineTable(sourceText);
 
   const positionAt = (offset: number): Position => {
     let low = 0;

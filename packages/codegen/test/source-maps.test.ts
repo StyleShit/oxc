@@ -13,7 +13,7 @@ import { parseSync } from "oxc-parser";
 import { beforeAll, describe, expect, test } from "vitest";
 
 import { printSync } from "../dist/index.js";
-import { addSourceLocations, checkFixture } from "./utils/common.ts";
+import { addSourceLocations, checkFixture, getEcmaScriptLineTable } from "./utils/common.ts";
 
 import type { Program } from "oxc-parser";
 import type { Mapping, SourceMapGenerator } from "../dist/index.js";
@@ -74,13 +74,15 @@ namespace NS {
 export default NS;
 `;
 
+const INLINE_UNICODE = 'const smile = "😀";\r\nconst café = `first\u2028second`;\nsmile + café;';
+
 describe("Rust conformance", () => {
   test.each([
     { name: "inline.js", code: INLINE_JS, lang: "js" as const },
     { name: "inline.ts", code: INLINE_TS, lang: "ts" as const },
     {
       name: "unicode.js",
-      code: 'const smile = "😀";\r\nconst café = `first\u2028second`;\nsmile + café;',
+      code: INLINE_UNICODE,
       lang: "js" as const,
     },
     {
@@ -132,6 +134,7 @@ function cached(name: string): string | null {
 const FIXTURES: Fixture[] = [
   { name: "inline.js", code: INLINE_JS, ts: false, jsx: false },
   { name: "inline.ts", code: INLINE_TS, ts: true, jsx: false },
+  { name: "unicode.js", code: INLINE_UNICODE, ts: false, jsx: false },
   { name: "react.development.js", code: cached("react.development.js"), ts: false, jsx: false },
   {
     name: "RadixUIAdoptionSection.jsx",
@@ -219,15 +222,20 @@ for (const fixture of FIXTURES) {
 
       // Both builds through the public API - `printSync` picks the maps build when given a
       // `sourceMap`, and the no-maps build when not
-      const withMaps = printSync(program, { jsx, ts, sourceMap: collector }).code;
-      const withoutMaps = printSync(program, { jsx, ts }).code;
+      const { code: withMaps } = printSync(program, {
+        jsx,
+        ts,
+        sourceMap: collector,
+        sourceText: code,
+      });
+      const { code: withoutMaps } = printSync(program, { jsx, ts });
 
       printed = {
         withMaps,
         withoutMaps,
         mappings: collector.mappings,
-        outLines: withMaps.split("\n"),
-        srcLines: code.split("\n"),
+        outLines: getEcmaScriptLineTable(withMaps).lines,
+        srcLines: getEcmaScriptLineTable(code).lines,
       };
     });
 
@@ -349,7 +357,7 @@ describe("indent option", () => {
     }).code;
 
     const expectedIndent = typeof indent === "string" && /^[ \t]+$/.test(indent) ? indent : "\t";
-    const lines = out.split("\n");
+    const { lines } = getEcmaScriptLineTable(out);
     const indented = lines.filter((line) => line.startsWith("\t") || line.startsWith(" "));
     expect(indented.length).toBeGreaterThan(0);
 
