@@ -84,10 +84,11 @@ export class State {
   declare lastCharWritten: string;
 
   // Deferred source mappings.
-  // Either all 3 are arrays, or all 3 are `null` (when the printer was given no `sourceMap`).
+  // Either all 4 are arrays, or all 4 are `null` (when the printer was given no `sourceMap`).
   declare mapOffsets: number[] | null;
   declare mapPositions: Position[] | null;
   declare mapNames: (string | undefined)[] | null;
+  declare mapSourceOffsets: (number | undefined)[] | null;
 
   // Original source text, used to preserve names in source maps when the caller provides it.
   declare sourceText: string | undefined;
@@ -146,10 +147,12 @@ export class State {
       this.mapOffsets = null;
       this.mapPositions = null;
       this.mapNames = null;
+      this.mapSourceOffsets = null;
     } else {
       this.mapOffsets = [];
       this.mapPositions = [];
       this.mapNames = [];
+      this.mapSourceOffsets = [];
     }
   }
 }

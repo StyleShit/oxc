@@ -88,6 +88,7 @@ describe("Rust conformance", () => {
       code: "const \\u0061 = 1; \\u0061;",
       lang: "js" as const,
     },
+    { name: "astral-new.js", code: "new 𐐀;", lang: "js" as const },
   ])("$name mappings match oxc_codegen", ({ name, code, lang }) => {
     expect(checkFixture(name, code, lang, "module")).toBe(true);
   });

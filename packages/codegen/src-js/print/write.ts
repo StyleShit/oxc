@@ -308,8 +308,8 @@ export function writeWithMapNoLast(state: State, code: string, node: MappableNod
 /**
  * Append `code`, recording a mapping for the last source character in `node` immediately before it.
  *
- * Rust uses this for emitted closing delimiters. `loc.end` is exclusive, so its column is moved
- * back by one UTF-16 code unit to point at the delimiter itself.
+ * Rust uses this for emitted closing delimiters, including synthesized ones. `loc.end` is
+ * exclusive, so move back by one source code point to match Rust's byte-span lookup.
  */
 export function writeWithMapEnd(
   state: State,
@@ -357,15 +357,24 @@ export function markWithMapAtStartOffset(
   if (start.line === end.line && start.column === end.column) return;
 
   debugAssert(
-    state.mapOffsets !== null && state.mapPositions !== null && state.mapNames !== null,
+    state.mapOffsets !== null &&
+      state.mapPositions !== null &&
+      state.mapNames !== null &&
+      state.mapSourceOffsets !== null,
     "Source map arrays should exist when source maps are enabled",
   );
   const position = { line: start.line, column: start.column + columnOffset };
-  if (isDuplicateSourceMapping(state.mapPositions, position)) return;
+  const sourceOffset = typeof node.start === "number" ? node.start + columnOffset : undefined;
+  if (
+    isDuplicateSourceMapping(state.mapPositions, state.mapSourceOffsets, position, sourceOffset)
+  ) {
+    return;
+  }
 
   state.mapOffsets.push(state.output.length);
   state.mapPositions.push(position);
   state.mapNames.push(undefined);
+  state.mapSourceOffsets.push(sourceOffset);
 }
 
 /** Record one mapping, if source maps and a non-empty location are available. */
@@ -376,25 +385,37 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   if (start.line === end.line && start.column === end.column) return;
 
   debugAssert(
-    state.mapOffsets !== null && state.mapPositions !== null && state.mapNames !== null,
+    state.mapOffsets !== null &&
+      state.mapPositions !== null &&
+      state.mapNames !== null &&
+      state.mapSourceOffsets !== null,
     "Source map arrays should exist when source maps are enabled",
   );
 
   let position: Position;
+  let sourceOffset: number | undefined;
   if (location === 1) {
-    debugAssert(end.column > 0, "An end mapping should point at a closing delimiter");
-    position = { line: end.line, column: end.column - 1 };
+    debugAssert(end.column > 0, "An end mapping should have a preceding source code point");
+    position = positionBeforeEnd(state, node, end);
+    sourceOffset = typeof node.end === "number" ? node.end - 1 : undefined;
   } else if (location === 2) {
     position = end;
+    sourceOffset = node.end;
   } else if (location === false) {
     position = start;
+    sourceOffset = node.start;
   } else {
     position = start;
+    sourceOffset = node.start;
   }
 
   // `oxc_codegen` suppresses consecutive source positions as it records them. Do this before
   // recovering a name or retaining the mapping, since member-level marks commonly duplicate keys.
-  if (isDuplicateSourceMapping(state.mapPositions, position)) return;
+  if (
+    isDuplicateSourceMapping(state.mapPositions, state.mapSourceOffsets, position, sourceOffset)
+  ) {
+    return;
+  }
 
   let name: string | undefined;
   if (location === false) {
@@ -423,10 +444,39 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   state.mapOffsets.push(state.output.length);
   state.mapPositions.push(position);
   state.mapNames.push(name);
+  state.mapSourceOffsets.push(sourceOffset);
+}
+
+/** Move an exclusive source end back to the start of its final Unicode code point. */
+function positionBeforeEnd(state: State, node: MappableNode, end: Position): Position {
+  let width = 1;
+  const { sourceText } = state;
+  const offset = node.end;
+  if (
+    sourceText !== undefined &&
+    typeof offset === "number" &&
+    Number.isSafeInteger(offset) &&
+    offset >= 2 &&
+    offset <= sourceText.length
+  ) {
+    const last = sourceText.charCodeAt(offset - 1);
+    const previous = sourceText.charCodeAt(offset - 2);
+    if (last >= 0xdc00 && last <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) width = 2;
+  }
+  return { line: end.line, column: end.column - width };
 }
 
 /** Whether `position` repeats the source position of the last recorded mapping. */
-function isDuplicateSourceMapping(mapPositions: Position[], position: Position): boolean {
+function isDuplicateSourceMapping(
+  mapPositions: Position[],
+  mapSourceOffsets: (number | undefined)[],
+  position: Position,
+  sourceOffset: number | undefined,
+): boolean {
+  const previousSourceOffset = mapSourceOffsets[mapSourceOffsets.length - 1];
+  if (sourceOffset !== undefined && previousSourceOffset !== undefined) {
+    return sourceOffset === previousSourceOffset;
+  }
   const previous = mapPositions[mapPositions.length - 1];
   return previous != null && previous.line === position.line && previous.column === position.column;
 }
