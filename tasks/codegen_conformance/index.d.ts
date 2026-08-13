@@ -20,6 +20,8 @@ export declare function codegen(filename: string, sourceText: string, options?: 
 export interface CodegenResult {
   /** Generated source text. */
   code: string
+  /** Source filename recorded in the source map. */
+  source: string
   /** Decoded source map tokens, in the order emitted by `oxc_codegen`. */
   mappings: Array<SourceMapToken>
 }

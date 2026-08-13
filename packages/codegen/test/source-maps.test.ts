@@ -280,9 +280,7 @@ for (const fixture of FIXTURES) {
     });
 
     test("every mapping names the source file", () => {
-      const wrong = printed.mappings.find(
-        (mapping) => mapping.source !== fixture.name && mapping.source !== undefined,
-      );
+      const wrong = printed.mappings.find((mapping) => mapping.source !== fixture.name);
       expect(wrong).toBeUndefined();
     });
 

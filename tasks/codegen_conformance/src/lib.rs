@@ -48,6 +48,8 @@ pub struct Options {
 pub struct CodegenResult {
     /// Generated source text.
     pub code: String,
+    /// Source filename recorded in the source map.
+    pub source: String,
     /// Decoded source map tokens, in the order emitted by `oxc_codegen`.
     pub mappings: Vec<SourceMapToken>,
 }
@@ -139,6 +141,8 @@ fn codegen_impl(
     };
     let ret = Codegen::new().with_options(codegen_options).build(&program);
     let map = ret.map.expect("source map generation was enabled");
+    let source =
+        map.get_sources().next().expect("codegen map should contain its source").to_owned();
     let mappings = map
         .get_source_view_tokens()
         .map(|token| SourceMapToken {
@@ -150,7 +154,7 @@ fn codegen_impl(
         })
         .collect();
 
-    Some(CodegenResult { code: ret.code, mappings })
+    Some(CodegenResult { code: ret.code, source, mappings })
 }
 
 /// Erases the parts of Oxc's AST which its own ESTree representation cannot carry.

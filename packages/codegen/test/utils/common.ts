@@ -61,12 +61,20 @@ interface SourceMapToken {
 class SourceMapCollector implements SourceMapGenerator {
   file: string;
   mappings: SourceMapToken[] = [];
+  source: string | undefined;
+  sourcesAreConsistent = true;
 
   constructor(file: string) {
     this.file = file;
   }
 
   addMapping(mapping: Mapping): void {
+    if (this.mappings.length === 0) {
+      this.source = mapping.source;
+    } else if (mapping.source !== this.source) {
+      this.sourcesAreConsistent = false;
+    }
+
     const token: SourceMapToken = {
       generatedLine: mapping.generated.line - 1,
       generatedColumn: mapping.generated.column,
@@ -199,6 +207,15 @@ export function checkFixture(
     expect(actualWithSourceMap, `preserveParens: ${preserveParens}, sourceMap: code`).toBe(
       expected.code,
     );
+    if (sourceMap.mappings.length > 0) {
+      expect(sourceMap.source, `preserveParens: ${preserveParens}, sourceMap: source`).toBe(
+        expected.source,
+      );
+      expect(
+        sourceMap.sourcesAreConsistent,
+        `preserveParens: ${preserveParens}, sourceMap: consistent sources`,
+      ).toBe(true);
+    }
     expect(sourceMap.mappings, `preserveParens: ${preserveParens}, sourceMap: mappings`).toEqual(
       expected.mappings,
     );
