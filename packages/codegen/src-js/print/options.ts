@@ -1,34 +1,19 @@
-// Printing options, and the source map types the `sourceMap` option brings with it.
+// Printing options and returned output types.
 
-/**
- * Source map generator, compatible with `SourceMapGenerator` from the `source-map` package.
- */
-export interface SourceMapGenerator {
-  addMapping(mapping: Mapping): void;
-  file?: string;
-  _file?: string;
+/** Standard Source Map v3 output, compatible with Rollup and other JavaScript tooling. */
+export interface SourceMap {
+  version: 3;
+  mappings: string;
+  names: string[];
+  sources: string[];
+  sourcesContent?: string[];
 }
 
-/**
- * Source map mapping emitted through `Options["sourceMap"]`.
- *
- * Note: the `Mapping` objects passed to `addMapping` are reused across calls;
- * implementations must copy any values they need to retain.
- */
-export interface Mapping {
-  original: Position;
-  generated: Position;
-  name: string | undefined;
-  source: string;
+/** Result returned by `printSync`. */
+export interface CodegenResult {
+  code: string;
+  map?: SourceMap;
 }
-
-/**
- * A `Mapping` before the per-mapping fields are filled in.
- */
-export type MutableMapping = Omit<Mapping, "original" | "source"> & {
-  original: Position | null;
-  source: string | undefined;
-};
 
 /**
  * Position in the original source, as found on a node's `loc.start`.
@@ -72,7 +57,10 @@ export interface Options {
   sourceText?: string;
 
   /**
-   * If present, source mappings are emitted through it.
+   * Generate and return a source map in `CodegenResult.map`.
    */
-  sourceMap?: SourceMapGenerator;
+  sourcemap?: boolean;
+
+  /** Original source filename recorded in the returned source map. */
+  sourceFileName?: string;
 }

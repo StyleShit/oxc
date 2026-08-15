@@ -21,7 +21,7 @@ import { expect } from "vitest";
 
 import { printSync } from "../../dist/index.js";
 
-import type { Mapping, Position, SourceMapGenerator } from "../../dist/index.js";
+import type { Position } from "../../dist/index.js";
 import type { Program } from "oxc-parser";
 
 export const ROOT_DIR_PATH = pathJoin(import.meta.dirname, "../../../..");
@@ -47,44 +47,6 @@ export type SourceTypeOption = "script" | "module" | "unambiguous";
 // parenthesis from precedence. The two are different code paths through the printer,
 // so both are worth checking.
 const PRESERVE_PARENS_MODES = [false, true];
-
-/** One decoded source map token, using the zero-based positions `oxc_sourcemap` exposes. */
-interface SourceMapToken {
-  generatedLine: number;
-  generatedColumn: number;
-  originalLine: number;
-  originalColumn: number;
-  name?: string;
-}
-
-/** Collect source mappings in the same decoded form returned by the Rust reference addon. */
-class SourceMapCollector implements SourceMapGenerator {
-  file: string;
-  mappings: SourceMapToken[] = [];
-  source: string | undefined;
-  sourcesAreConsistent = true;
-
-  constructor(file: string) {
-    this.file = file;
-  }
-
-  addMapping(mapping: Mapping): void {
-    if (this.mappings.length === 0) {
-      this.source = mapping.source;
-    } else if (mapping.source !== this.source) {
-      this.sourcesAreConsistent = false;
-    }
-
-    const token: SourceMapToken = {
-      generatedLine: mapping.generated.line - 1,
-      generatedColumn: mapping.generated.column,
-      originalLine: mapping.original.line - 1,
-      originalColumn: mapping.original.column,
-    };
-    if (mapping.name !== undefined) token.name = mapping.name;
-    this.mappings.push(token);
-  }
-}
 
 /**
  * Split source text on every ECMAScript line terminator and retain each line's UTF-16 start offset.
@@ -212,30 +174,19 @@ export function checkFixture(
     expect(actual, `preserveParens: ${preserveParens}`).toBe(expected.code);
 
     // Source maps use the maps-enabled build, which is compiled separately from the normal
-    // printer. Compare both its code and every decoded mapping against Rust.
+    // printer. Compare both its code and complete Source Map v3 output against Rust.
     addSourceLocations(program, sourceText);
-    const sourceMap = new SourceMapCollector(filename);
-    const { code: actualWithSourceMap } = printSync(program, {
+    const { code: actualWithSourceMap, map } = printSync(program, {
       ts,
       jsx,
-      sourceMap,
+      sourcemap: true,
+      sourceFileName: filename,
       sourceText,
     });
     expect(actualWithSourceMap, `preserveParens: ${preserveParens}, sourceMap: code`).toBe(
       expected.code,
     );
-    if (sourceMap.mappings.length > 0) {
-      expect(sourceMap.source, `preserveParens: ${preserveParens}, sourceMap: source`).toBe(
-        expected.source,
-      );
-      expect(
-        sourceMap.sourcesAreConsistent,
-        `preserveParens: ${preserveParens}, sourceMap: consistent sources`,
-      ).toBe(true);
-    }
-    expect(sourceMap.mappings, `preserveParens: ${preserveParens}, sourceMap: mappings`).toEqual(
-      expected.mappings,
-    );
+    expect(map, `preserveParens: ${preserveParens}, sourceMap`).toEqual(expected.map);
     checked = true;
   }
 

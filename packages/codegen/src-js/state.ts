@@ -84,7 +84,7 @@ export class State {
   declare lastCharWritten: string;
 
   // Deferred source mappings.
-  // Either all 4 are arrays, or all 4 are `null` (when the printer was given no `sourceMap`).
+  // Either all 4 are arrays, or all 4 are `null` (when sourcemap generation is disabled).
   declare mapOffsets: number[] | null;
   declare mapPositions: Position[] | null;
   declare mapNames: (string | undefined)[] | null;
@@ -142,8 +142,8 @@ export class State {
     }
 
     // `writeWithMap` records the output offset and original position of every mapped node,
-    // and `emitMappings` converts the offsets to generated line/column in one pass at the end
-    if (options.sourceMap == null) {
+    // and `generateSourceMap` encodes them in one pass at the end.
+    if (options.sourcemap !== true) {
       this.mapOffsets = null;
       this.mapPositions = null;
       this.mapNames = null;

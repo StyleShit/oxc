@@ -1,6 +1,6 @@
 // Source map tests.
 //
-// The conformance checker compares every decoded mapping position against Rust `oxc_codegen`.
+// The conformance checker compares the complete Source Map v3 object against Rust `oxc_codegen`.
 // The remaining tests here check invariants which give a more local failure than a full mapping
 // diff: positions stay in bounds and ordered, indentation is respected, identifier text agrees,
 // and turning source maps on does not change the generated code.
@@ -16,7 +16,7 @@ import { printSync } from "../dist/index.js";
 import { addSourceLocations, checkFixture, getEcmaScriptLineTable } from "./utils/common.ts";
 
 import type { Program } from "oxc-parser";
-import type { Mapping, SourceMapGenerator } from "../dist/index.js";
+import type { SourceMap } from "../dist/index.js";
 
 // Same directory the benchmarks download their fixtures to. Whichever are already cached are used;
 // the inline fixtures below always run.
@@ -106,9 +106,12 @@ describe("Rust conformance", () => {
     // Simulate a transformed AST whose old range is no longer valid for the supplied source text.
     identifier.end = code.length + 1;
 
-    const sourceMap = new Collector("invalid-range.js");
-    printSync(program, { sourceMap, sourceText: code });
-    expect(sourceMap.mappings).toContainEqual(expect.objectContaining({ name: "name" }));
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "invalid-range.js",
+      sourceText: code,
+    });
+    expect(decodeSourceMap(map!)).toContainEqual(expect.objectContaining({ name: "name" }));
   });
 
   test("in-bounds non-identifier ranges fall back to the printed name", () => {
@@ -123,10 +126,14 @@ describe("Rust conformance", () => {
     identifier.start = code.indexOf(" ");
     identifier.end = identifier.start + 1;
 
-    const sourceMap = new Collector("stale-range.js");
-    printSync(program, { sourceMap, sourceText: code });
-    expect(sourceMap.mappings).toContainEqual(expect.objectContaining({ name: "name" }));
-    expect(sourceMap.mappings).not.toContainEqual(expect.objectContaining({ name: "" }));
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "stale-range.js",
+      sourceText: code,
+    });
+    const mappings = decodeSourceMap(map!);
+    expect(mappings).toContainEqual(expect.objectContaining({ name: "name" }));
+    expect(mappings).not.toContainEqual(expect.objectContaining({ name: "" }));
   });
 
   test("start-only locations continue to emit mappings", () => {
@@ -135,10 +142,29 @@ describe("Rust conformance", () => {
     const expected = printSync(program).code;
     removeLocationEnds(program);
 
-    const sourceMap = new Collector("start-only.js");
-    const actual = printSync(program, { sourceMap }).code;
+    const { code: actual, map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "start-only.js",
+    });
     expect(actual).toBe(expected);
-    expect(sourceMap.mappings.length).toBeGreaterThan(0);
+    expect(decodeSourceMap(map!).length).toBeGreaterThan(0);
+  });
+
+  test("returns a source map only when requested", () => {
+    const code = "const value = 1;";
+    const program = parseWithLocs("return-map.js", code);
+    expect(printSync(program).map).toBeUndefined();
+
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "return-map.js",
+      sourceText: code,
+    });
+    expect(map).toMatchObject({
+      version: 3,
+      sources: ["return-map.js"],
+      sourcesContent: [code],
+    });
   });
 });
 
@@ -178,7 +204,7 @@ const FIXTURES: Fixture[] = [
 
 // --- Helpers --------------------------------------------------------------------------------
 
-/** A mapping, copied out of the `Mapping` object the printer reuses across calls. */
+/** One decoded mapping used by the local invariant checks. */
 interface Recorded {
   generatedLine: number;
   generatedColumn: number;
@@ -188,27 +214,65 @@ interface Recorded {
   source: string;
 }
 
-/** Collects the mappings a print emits. This is the `sourceMap` option's whole interface. */
-class Collector implements SourceMapGenerator {
-  file: string;
-  mappings: Recorded[] = [];
+/** Decode a Source Map v3 mapping string for the local invariant checks below. */
+function decodeSourceMap(map: SourceMap): Recorded[] {
+  const mappings: Recorded[] = [];
+  let sourceId = 0;
+  let originalLine = 0;
+  let originalColumn = 0;
+  let nameId = 0;
 
-  constructor(file: string) {
-    this.file = file;
-  }
+  const lines = map.mappings.split(";");
+  for (let generatedLine = 0; generatedLine < lines.length; generatedLine++) {
+    const line = lines[generatedLine];
+    if (line === "") continue;
 
-  addMapping(mapping: Mapping): void {
-    // `Mapping` objects are reused across calls - must copy
-    this.mappings.push({
-      generatedLine: mapping.generated.line,
-      generatedColumn: mapping.generated.column,
-      originalLine: mapping.original.line,
-      originalColumn: mapping.original.column,
-      name: mapping.name,
-      source: mapping.source,
-    });
+    let generatedColumn = 0;
+    for (const segment of line.split(",")) {
+      const values = decodeVlqSegment(segment);
+      generatedColumn += values[0];
+      sourceId += values[1];
+      originalLine += values[2];
+      originalColumn += values[3];
+      if (values.length === 5) nameId += values[4];
+
+      const source = map.sources[sourceId];
+      if (source === undefined) throw new Error(`Invalid source ID ${sourceId}`);
+      mappings.push({
+        generatedLine: generatedLine + 1,
+        generatedColumn,
+        originalLine: originalLine + 1,
+        originalColumn,
+        name: values.length === 5 ? map.names[nameId] : undefined,
+        source,
+      });
+    }
   }
+  return mappings;
 }
+
+/** Decode one comma-delimited source-map segment. */
+function decodeVlqSegment(segment: string): number[] {
+  const values: number[] = [];
+  let value = 0;
+  let factor = 1;
+  for (const char of segment) {
+    const digit = BASE64_CHARS.indexOf(char);
+    if (digit === -1) throw new Error(`Invalid base64 VLQ digit ${JSON.stringify(char)}`);
+    value += (digit % 32) * factor;
+    if (digit < 32) {
+      values.push(value % 2 === 1 ? -Math.floor(value / 2) : Math.floor(value / 2));
+      value = 0;
+      factor = 1;
+    } else {
+      factor *= 32;
+    }
+  }
+  if (factor !== 1) throw new Error("Unterminated base64 VLQ value");
+  return values;
+}
+
+const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /**
  * Parse a fixture and add a `loc` to every node.
@@ -272,15 +336,15 @@ for (const fixture of FIXTURES) {
     beforeAll(() => {
       const code = fixture.code as string;
       const program = parseWithLocs(fixture.name, code);
-      const collector = new Collector(fixture.name);
       const { jsx, ts } = fixture;
 
-      // Both builds through the public API - `printSync` picks the maps build when given a
-      // `sourceMap`, and the no-maps build when not
-      const { code: withMaps } = printSync(program, {
+      // Both builds through the public API - `printSync` picks the maps build when `sourcemap`
+      // is true, and the no-maps build when it is not.
+      const { code: withMaps, map } = printSync(program, {
         jsx,
         ts,
-        sourceMap: collector,
+        sourcemap: true,
+        sourceFileName: fixture.name,
         sourceText: code,
       });
       const { code: withoutMaps } = printSync(program, { jsx, ts });
@@ -288,7 +352,7 @@ for (const fixture of FIXTURES) {
       printed = {
         withMaps,
         withoutMaps,
-        mappings: collector.mappings,
+        mappings: decodeSourceMap(map!),
         outLines: getEcmaScriptLineTable(withMaps).lines,
         srcLines: getEcmaScriptLineTable(code).lines,
       };
@@ -405,11 +469,11 @@ describe("indent option", () => {
     INDENT_CASES.map((indent) => ({ label: JSON.stringify(indent) ?? "undefined", indent })),
   )("indent=$label", ({ indent }) => {
     const program = parseWithLocs("indent.js", INLINE_JS);
-    const collector = new Collector("indent.js");
-    const out = printSync(program, {
+    const { code: out, map } = printSync(program, {
       indent: indent as string | undefined,
-      sourceMap: collector,
-    }).code;
+      sourcemap: true,
+      sourceFileName: "indent.js",
+    });
 
     const expectedIndent = typeof indent === "string" && /^[ \t]+$/.test(indent) ? indent : "\t";
     const { lines } = getEcmaScriptLineTable(out);
@@ -425,7 +489,7 @@ describe("indent option", () => {
 
     // No mapping points into an indent run
     let insideIndent = null;
-    for (const mapping of collector.mappings) {
+    for (const mapping of decodeSourceMap(map!)) {
       const lead = /^[\t ]*/.exec(lines[mapping.generatedLine - 1])![0].length;
       if (mapping.generatedColumn !== 0 && mapping.generatedColumn < lead) {
         insideIndent = `${mapping.generatedLine}:${mapping.generatedColumn}`;

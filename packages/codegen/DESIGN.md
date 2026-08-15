@@ -68,7 +68,7 @@ The conformance suites check this on every fixture. It is what makes the two pri
 - No minify mode.
 - No support for comments.
 - No symbol mangling.
-- Source map support is implemented, but not well-tested.
+- Source map output is checked against Rust across all conformance fixtures.
 
 Many of these features can be added in future, and we should be able to do so without _much_ impact on performance.
 
@@ -300,7 +300,7 @@ This is why the debug build is the one to run the conformance suites against - `
 | `print_ts.js`      | true  | false        | 39 KB |
 | `print_ts_maps.js` | true  | true         | 40 KB |
 
-`index.ts` picks one from the caller's `ts` and `sourceMap` options and `require`s it on first use -
+`index.ts` picks one from the caller's `ts` and `sourcemap` options and `require`s it on first use -
 `require` rather than `import()`, because `printSync` is synchronous.
 
 A caller printing only JavaScript never loads, parses or compiles the TypeScript printers at all.
@@ -507,11 +507,9 @@ Each of these produced a small perf bump individually, ~10% gain in aggregate.
 
 During printing, a mapped write records only an output _offset_ and the node's original position.
 
-`emitMappings` then walks the output once at the end, counting ECMAScript line terminators, to turn
-those offsets into generated line/column. Tracking a line and column throughout would cost every write
-in every build.
-
-The `Mapping` objects handed to `addMapping` are reused across calls rather than allocated per mapping.
+`generateSourceMap` then walks the output once at the end, counting ECMAScript line terminators,
+turns those offsets into generated line/column, and encodes the mappings as base64 VLQ. Tracking a
+line and column throughout would cost every write in every build.
 
 #### Potential future improvement
 
