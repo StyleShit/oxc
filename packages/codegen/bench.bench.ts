@@ -1,18 +1,43 @@
 // Benchmarks. Run with `pnpm run bench`.
 //
-// Source maps are not measured. `printSync` is given no `sourceMap`, so it selects the builds
-// compiled without source map support, which is what most callers use.
+// Each fixture is printed three ways:
 //
-// Imports from `dist`, which must hold a RELEASE build. `pnpm run build-dev` replaces `dist` with a debug build,
-// which keeps `debugAssert` calls live and does not represent shipped performance.
-// `pnpm run bench` builds a release build first, so benchmarking that way is always correct.
+// 1. Without sourcemaps:
+//    No `sourceMap` option is given, so `printSync` selects the builds compiled without source map support,
+//    which is what most callers use.
+//
+// 2. With sourcemaps:
+//    A `sourceMap` option is given, selecting the source-map build, and the AST carries a synthesized `loc`
+//    on every node, so every mapped write records a mapping and `emitMappings` converts them all at the end -
+//    into a real `@jridgewell/gen-mapping` map (what Babel build source maps with), constructed per print,
+//    the way a real caller uses one.
+//    This is the end-to-end cost of printing with a source map.
+//
+// 3. With sourcemaps, without emitting:
+//    Same as 2, except skips the final `emitMappings` pass, measuring the print pass with its pushes
+//    to the mapping arrays alone - the difference from 2 is the cost of sourcemap generation.
+//
+// There is deliberately no variant printing a loc-less AST through the source-map build.
+// All of this file's benchmarks share one process, so that variant would feed the source-map build
+// a second node shape for every node type, and every property access in it would measure the polymorphism
+// the benchmark itself created.
+// If that variant is ever wanted, it needs its own file - Vitest isolates per file, not per benchmark.
+//
+// Imports from `dist`, which must hold a RELEASE build with `BENCHMARKS` enabled.
+// `pnpm run build-dev` replaces `dist` with a debug build, which keeps `debugAssert` calls live
+// and does not represent shipped performance.
+// `pnpm run bench` builds the right build first, so benchmarking that way is always correct.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join as pathJoin } from "node:path";
 import { parseSync } from "oxc-parser";
 import { bench, describe } from "vitest";
+import { addMapping, GenMapping } from "@jridgewell/gen-mapping";
 
 import { printSync as oxcPrintSync } from "./dist/index.js";
+import { addLocs } from "./test/utils/locs.ts";
+
+import type { Mapping } from "./dist/index.js";
 
 // `TestFiles::minimal()` from `tasks/common/src/test_file.rs`, which the Rust `codegen` benchmark
 // uses, plus 2 larger pure-JS files from `TestFiles::minifier()` for throughput on real bundles.
@@ -89,17 +114,68 @@ for (const { filename, code } of fixtures) {
   const { program, errors } = parseSync(filename, code, PARSE_OPTIONS);
   if (errors.length > 0) throw new Error(`Failed to parse ${filename}: ${errors[0].message}`);
 
+  // A second parse for the loc-carrying variants - `addLocs` mutates the AST,
+  // and the plain variant must keep printing loc-less nodes
+  const programWithLocs = parseSync(filename, code, PARSE_OPTIONS).program;
+  addLocs(programWithLocs, code);
+
   // `.tsx`/`.jsx` fixtures need JSX-safe printing of type parameter lists (`<T,>`)
   const options = { jsx: filename.endsWith("x"), ts: /\.tsx?$/.test(filename) };
 
-  // Print once before timing, so a benchmark can never measure the printer bailing out.
+  // The emitting variant builds a real `@jridgewell/gen-mapping` map, constructed per print -
+  // reusing one would accumulate mappings across iterations
+  const makeMapOptions = () => {
+    const map = new GenMapping({ file: filename });
+    return {
+      ...options,
+      sourceMap: {
+        file: filename,
+        // The cast spans two `addMapping` overloads which differ only in `name` -
+        // `name: undefined` and an absent `name` mean the same to `gen-mapping`
+        addMapping(mapping: Mapping) {
+          addMapping(map, mapping as Parameters<typeof addMapping>[1]);
+        },
+      },
+      skipSourcemapGeneration: false,
+    };
+  };
+
+  // The no-emit variant never calls its generator, so a dummy which keeps nothing serves
+  const mapNoEmitOptions = {
+    ...options,
+    sourceMap: {
+      file: filename,
+      addMapping(_mapping: Mapping) {},
+    },
+    skipSourcemapGeneration: true,
+  };
+
+  // Print once before timing, so a benchmark can never measure the printer bailing out
   oxcPrintSync(program, options);
+  oxcPrintSync(programWithLocs, makeMapOptions());
+  oxcPrintSync(programWithLocs, mapNoEmitOptions);
 
   describe(`${filename} (${code.length} bytes)`, () => {
     bench(
       "oxc-codegen",
       () => {
         oxcPrintSync(program, options);
+      },
+      BENCH_OPTIONS,
+    );
+
+    bench(
+      "oxc-codegen sourcemaps",
+      () => {
+        oxcPrintSync(programWithLocs, makeMapOptions());
+      },
+      BENCH_OPTIONS,
+    );
+
+    bench(
+      "oxc-codegen sourcemaps no emit",
+      () => {
+        oxcPrintSync(programWithLocs, mapNoEmitOptions);
       },
       BENCH_OPTIONS,
     );

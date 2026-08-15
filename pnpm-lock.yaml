@@ -425,6 +425,9 @@ importers:
 
   packages/codegen:
     devDependencies:
+      '@jridgewell/gen-mapping':
+        specifier: ^0.3.8
+        version: 0.3.13
       '@types/node':
         specifier: 'catalog:'
         version: 24.1.0

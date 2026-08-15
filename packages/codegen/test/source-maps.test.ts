@@ -5,7 +5,7 @@
 // self-consistent and point where they claim to, and that turning source maps on does not change
 // the code that comes out.
 //
-// `oxc-parser` emits no `loc`, so it is synthesized here from `start` / `end` offsets.
+// `oxc-parser` emits no `loc`, so it is synthesized from `start` / `end` offsets - see `utils/locs.ts`.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join as pathJoin } from "node:path";
@@ -13,9 +13,10 @@ import { parseSync } from "oxc-parser";
 import { beforeAll, describe, expect, test } from "vitest";
 
 import { printSync } from "../dist/index.js";
+import { addLocs } from "./utils/locs.ts";
 
 import type { Program } from "oxc-parser";
-import type { Mapping, Position, SourceMapGenerator } from "../dist/index.js";
+import type { Mapping, SourceMapGenerator } from "../dist/index.js";
 
 // Same directory the benchmarks download their fixtures to. Whichever are already cached are used;
 // the inline fixtures below always run.
@@ -108,59 +109,6 @@ const FIXTURES: Fixture[] = [
 
 // --- Helpers --------------------------------------------------------------------------------
 
-/**
- * Build a function converting a source offset to a line and column.
- *
- * @param source - Source text
- * @returns Function taking an offset and returning a 1-based line and 0-based column
- */
-function lineColTable(source: string): (offset: number) => Position {
-  const lineStarts = [0];
-  for (let i = 0; i < source.length; i++) {
-    if (source.charCodeAt(i) === 10) lineStarts.push(i + 1);
-  }
-  return (offset) => {
-    let lo = 0,
-      hi = lineStarts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (lineStarts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return { line: lo + 1, column: offset - lineStarts[lo] };
-  };
-}
-
-/**
- * Add a `loc` to every node in the AST, computed from its `start` / `end` offsets.
- *
- * @param root - AST to walk
- * @param posOf - Function converting an offset to a line and column
- */
-function addLocs(root: object, posOf: (offset: number) => Position): void {
-  const seen = new Set<object>();
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (node === null || typeof node !== "object") continue;
-    if (seen.has(node)) continue;
-    seen.add(node);
-    if (Array.isArray(node)) {
-      for (const child of node) stack.push(child);
-      continue;
-    }
-    const record = node as Record<string, unknown>;
-    if (typeof record.type === "string" && typeof record.start === "number") {
-      record.loc = { start: posOf(record.start), end: posOf(record.end as number) };
-    }
-    for (const key in record) {
-      if (key === "loc" || key === "parent") continue;
-      const child = record[key];
-      if (child !== null && typeof child === "object") stack.push(child);
-    }
-  }
-}
-
 /** A mapping, copied out of the `Mapping` object the printer reuses across calls. */
 interface Recorded {
   generatedLine: number;
@@ -203,7 +151,7 @@ class Collector implements SourceMapGenerator {
 function parseWithLocs(name: string, code: string): Program {
   const { program, errors } = parseSync(name, code, PARSE_OPTIONS);
   if (errors.length > 0) throw new Error(`parse ${name}: ${errors[0].message}`);
-  addLocs(program, lineColTable(code));
+  addLocs(program, code);
   return program;
 }
 
