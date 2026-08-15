@@ -128,6 +128,18 @@ describe("Rust conformance", () => {
     expect(sourceMap.mappings).toContainEqual(expect.objectContaining({ name: "name" }));
     expect(sourceMap.mappings).not.toContainEqual(expect.objectContaining({ name: "" }));
   });
+
+  test("start-only locations continue to emit mappings", () => {
+    const code = "const value = { nested: 1 };";
+    const program = parseWithLocs("start-only.js", code);
+    const expected = printSync(program).code;
+    removeLocationEnds(program);
+
+    const sourceMap = new Collector("start-only.js");
+    const actual = printSync(program, { sourceMap }).code;
+    expect(actual).toBe(expected);
+    expect(sourceMap.mappings.length).toBeGreaterThan(0);
+  });
 });
 
 interface Fixture {
@@ -210,6 +222,31 @@ function parseWithLocs(name: string, code: string): Program {
   if (errors.length > 0) throw new Error(`parse ${name}: ${errors[0].message}`);
   addSourceLocations(program, code);
   return program;
+}
+
+/** Remove every `loc.end` to model producers which provide start locations only. */
+function removeLocationEnds(root: object): void {
+  const seen = new Set<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+
+    if (Array.isArray(value)) {
+      for (const child of value) stack.push(child);
+      continue;
+    }
+
+    const record = value as Record<string, unknown>;
+    const { loc } = record;
+    if (loc !== null && typeof loc === "object") delete (loc as { end?: unknown }).end;
+    for (const key in record) {
+      if (key === "loc" || key === "parent") continue;
+      const child = record[key];
+      if (child !== null && typeof child === "object") stack.push(child);
+    }
+  }
 }
 
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*/;

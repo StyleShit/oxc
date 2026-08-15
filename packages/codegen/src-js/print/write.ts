@@ -354,7 +354,7 @@ export function markWithMapAtStartOffset(
 ): void {
   if (!SOURCEMAPS || node.loc == null) return;
   const { start, end } = node.loc;
-  if (start.line === end.line && start.column === end.column) return;
+  if (end !== undefined && start.line === end.line && start.column === end.column) return;
 
   debugAssert(
     state.mapOffsets !== null &&
@@ -382,7 +382,8 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   if (!SOURCEMAPS || node.loc == null) return;
 
   const { start, end } = node.loc;
-  if (start.line === end.line && start.column === end.column) return;
+  if (end !== undefined && start.line === end.line && start.column === end.column) return;
+  if ((location === 1 || location === 2) && end === undefined) return;
 
   debugAssert(
     state.mapOffsets !== null &&
@@ -395,10 +396,14 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   let position: Position;
   let sourceOffset: number | undefined;
   if (location === 1) {
+    // Checked above; this narrows `end` for TypeScript.
+    debugAssert(end !== undefined);
     debugAssert(end.column > 0, "An end mapping should have a preceding source code point");
     position = positionBeforeEnd(state, node, end);
     sourceOffset = typeof node.end === "number" ? node.end - 1 : undefined;
   } else if (location === 2) {
+    // Checked above; this narrows `end` for TypeScript.
+    debugAssert(end !== undefined);
     position = end;
     sourceOffset = node.end;
   } else if (location === false) {
