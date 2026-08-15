@@ -42,10 +42,7 @@ export interface Options {
    */
   ts?: boolean;
 
-  /**
-   * Original source text. Required for source-map mappings. It also preserves the original
-   * identifier spelling and omits redundant names, matching `oxc_codegen`.
-   */
+  /** Original source text. Required for source-map mappings. */
   sourceText?: string;
 
   /**
