@@ -11,7 +11,7 @@
 import { CAT_OTHER } from "./print/write.ts";
 
 import type { Category } from "./print/write.ts";
-import type { Options, Position } from "./print/options.ts";
+import type { Options } from "./print/options.ts";
 
 /**
  * The string one level of indentation prints as. Set from the `indent` option, a tab by default.
@@ -84,17 +84,13 @@ export class State {
   declare lastCharWritten: string;
 
   // Deferred source mappings.
-  // Either all 4 are arrays, or all 4 are `null` (when sourcemap generation is disabled).
+  // Either all 3 are arrays, or all 3 are `null` (when sourcemap generation is disabled).
   declare mapOffsets: number[] | null;
-  // Original positions are retained only as a fallback for nodes without usable source offsets.
-  declare mapPositions: (Position | undefined)[] | null;
   declare mapNames: (string | undefined)[] | null;
-  declare mapSourceOffsets: (number | undefined)[] | null;
+  declare mapSourceOffsets: number[] | null;
 
   // Original source text, used to preserve names in source maps when the caller provides it.
   declare sourceText: string | undefined;
-  // Lazily built only when a loc-only node needs conversion back to an absolute source offset.
-  declare sourceLineStarts: number[] | undefined;
 
   constructor(options: Options) {
     this.output = "";
@@ -137,7 +133,6 @@ export class State {
     this.last = CAT_OTHER;
     this.lastWasPostfixClose = false;
     this.sourceText = options.sourceText;
-    this.sourceLineStarts = undefined;
 
     // Debug-only fields for checking `last` is correct on both writes and reads
     if (DEBUG) {
@@ -149,12 +144,10 @@ export class State {
     // and `generateSourceMap` encodes them in one pass at the end.
     if (options.sourcemap !== true) {
       this.mapOffsets = null;
-      this.mapPositions = null;
       this.mapNames = null;
       this.mapSourceOffsets = null;
     } else {
       this.mapOffsets = [];
-      this.mapPositions = [];
       this.mapNames = [];
       this.mapSourceOffsets = [];
     }

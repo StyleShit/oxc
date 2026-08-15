@@ -16,14 +16,6 @@ export interface CodegenResult {
 }
 
 /**
- * Position in the original source, as found on a node's `loc.start`.
- */
-export interface Position {
-  line: number;
-  column: number;
-}
-
-/**
  * Code generator options.
  */
 export interface Options {
@@ -51,8 +43,8 @@ export interface Options {
   ts?: boolean;
 
   /**
-   * Original source text. When present, source-map names preserve the original identifier spelling
-   * and omit redundant names, matching `oxc_codegen`.
+   * Original source text. Required for source-map mappings. It also preserves the original
+   * identifier spelling and omits redundant names, matching `oxc_codegen`.
    */
   sourceText?: string;
 

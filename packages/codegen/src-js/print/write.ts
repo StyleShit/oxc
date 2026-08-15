@@ -4,10 +4,8 @@
 // `state.last` records what was written last by category, not the last character itself.
 
 import { debugAssert } from "../asserts.ts";
-import { getLineStarts, offsetAtPosition } from "./source_position.ts";
 
 import type { MappableNode } from "./types.ts";
-import type { Position } from "./options.ts";
 import type { State } from "../state.ts";
 
 // `state.last` records what was written last, by category, not the last character itself.
@@ -235,8 +233,8 @@ export function write(state: State, code: string, last: Category): void {
 /**
  * Append `code` to the output, record what it ends with, and record a source mapping for `node`.
  *
- * The mapping is only recorded where the caller asked for source maps and `node` carries a `loc` -
- * Oxc's own AST records byte spans instead, so the check is on the node, not the build.
+ * The mapping is only recorded where the caller asked for source maps, supplied `sourceText`, and
+ * `node` carries Oxc `start` / `end` offsets or a TS-ESTree `range`.
  *
  * Builds without source map support have no use for this. For those builds, TSDown plugin rewrites every call
  * into `write` and drops the `node` argument, leaving this unreferenced for the minifier to remove.
@@ -309,7 +307,7 @@ export function writeWithMapNoLast(state: State, code: string, node: MappableNod
 /**
  * Append `code`, recording a mapping for the last source character in `node` immediately before it.
  *
- * Rust uses this for emitted closing delimiters, including synthesized ones. `loc.end` is
+ * Rust uses this for emitted closing delimiters, including synthesized ones. The node end offset is
  * exclusive, so move back by one source code point to match Rust's byte-span lookup.
  */
 export function writeWithMapEnd(
@@ -342,12 +340,12 @@ export function markWithMapNoName(state: State, node: MappableNode): void {
   recordSourceMapping(state, node, 3);
 }
 
-/** Record a mapping for `node.loc.end` at the current output position. */
+/** Record a mapping for `node`'s end offset at the current output position. */
 export function markWithMapAfter(state: State, node: MappableNode): void {
   recordSourceMapping(state, node, 2);
 }
 
-/** Record a mapping a fixed number of columns after `node.loc.start`. */
+/** Record a mapping a fixed number of columns after `node`'s start offset. */
 export function markWithMapAtStartOffset(
   state: State,
   node: MappableNode,
@@ -355,41 +353,17 @@ export function markWithMapAtStartOffset(
 ): void {
   if (!SOURCEMAPS) return;
   const sourceRange = getSourceRange(node);
-  if (sourceRange !== undefined && sourceRange[0] === sourceRange[1]) return;
-
-  const { loc } = node;
-  if (
-    sourceRange === undefined &&
-    loc?.end !== undefined &&
-    loc.start.line === loc.end.line &&
-    loc.start.column === loc.end.column
-  ) {
-    return;
-  }
+  if (sourceRange === undefined || sourceRange[0] === sourceRange[1]) return;
 
   debugAssert(
-    state.mapOffsets !== null &&
-      state.mapPositions !== null &&
-      state.mapNames !== null &&
-      state.mapSourceOffsets !== null,
+    state.mapOffsets !== null && state.mapNames !== null && state.mapSourceOffsets !== null,
     "Source map arrays should exist when source maps are enabled",
   );
-  const sourceOffset = sourceRange === undefined ? undefined : sourceRange[0] + columnOffset;
-  const canUseOffset = isUsableSourceOffset(state, sourceOffset);
-  const position = canUseOffset
-    ? undefined
-    : loc == null
-      ? undefined
-      : { line: loc.start.line, column: loc.start.column + columnOffset };
-  if (!canUseOffset && position === undefined) return;
-  if (
-    isDuplicateSourceMapping(state.mapPositions, state.mapSourceOffsets, position, sourceOffset)
-  ) {
-    return;
-  }
+  const sourceOffset = sourceRange[0] + columnOffset;
+  if (!isUsableSourceOffset(state, sourceOffset)) return;
+  if (isDuplicateSourceMapping(state.mapSourceOffsets, sourceOffset)) return;
 
   state.mapOffsets.push(state.output.length);
-  state.mapPositions.push(position);
   state.mapNames.push(undefined);
   state.mapSourceOffsets.push(sourceOffset);
 }
@@ -398,69 +372,32 @@ export function markWithMapAtStartOffset(
 function recordSourceMapping(state: State, node: MappableNode, location: false | 1 | 2 | 3): void {
   if (!SOURCEMAPS) return;
   const sourceRange = getSourceRange(node);
-  if (sourceRange !== undefined && sourceRange[0] === sourceRange[1]) return;
-
-  const { loc } = node;
-  if (
-    sourceRange === undefined &&
-    loc?.end !== undefined &&
-    loc.start.line === loc.end.line &&
-    loc.start.column === loc.end.column
-  ) {
-    return;
-  }
+  if (sourceRange === undefined || sourceRange[0] === sourceRange[1]) return;
 
   debugAssert(
-    state.mapOffsets !== null &&
-      state.mapPositions !== null &&
-      state.mapNames !== null &&
-      state.mapSourceOffsets !== null,
+    state.mapOffsets !== null && state.mapNames !== null && state.mapSourceOffsets !== null,
     "Source map arrays should exist when source maps are enabled",
   );
 
-  let position: Position | undefined;
-  let sourceOffset: number | undefined;
+  let sourceOffset: number;
   if (location === 1) {
-    sourceOffset = sourceRange?.[1];
-    if (sourceOffset === undefined && loc?.end !== undefined) {
-      sourceOffset = sourceOffsetAtLoc(state, loc.end);
-    }
-    if (sourceOffset === undefined || sourceOffset === 0) return;
-    sourceOffset--;
-    if (!isUsableSourceOffset(state, sourceOffset)) return;
+    sourceOffset = sourceRange[1] - 1;
   } else if (location === 2) {
-    sourceOffset = sourceRange?.[1];
-    if (!isUsableSourceOffset(state, sourceOffset)) {
-      position = loc?.end;
-      if (position === undefined) return;
-    }
-  } else if (location === false) {
-    sourceOffset = sourceRange?.[0];
-    if (!isUsableSourceOffset(state, sourceOffset)) {
-      position = loc?.start;
-      if (position === undefined) return;
-    }
+    sourceOffset = sourceRange[1];
   } else {
-    sourceOffset = sourceRange?.[0];
-    if (!isUsableSourceOffset(state, sourceOffset)) {
-      position = loc?.start;
-      if (position === undefined) return;
-    }
+    sourceOffset = sourceRange[0];
   }
+  if (!isUsableSourceOffset(state, sourceOffset)) return;
 
   // `oxc_codegen` suppresses consecutive source positions as it records them. Do this before
   // recovering a name or retaining the mapping, since member-level marks commonly duplicate keys.
-  if (
-    isDuplicateSourceMapping(state.mapPositions, state.mapSourceOffsets, position, sourceOffset)
-  ) {
-    return;
-  }
+  if (isDuplicateSourceMapping(state.mapSourceOffsets, sourceOffset)) return;
 
   let name: string | undefined;
   if (location === false) {
     const printedName = typeof node.name === "string" ? node.name : undefined;
     const { sourceText } = state;
-    if (printedName !== undefined && sourceText !== undefined && sourceRange !== undefined) {
+    if (printedName !== undefined && sourceText !== undefined) {
       const originalName = originalNameFromSource(sourceText, node);
       // A transformed or hand-authored AST can carry ranges unrelated to `sourceText`. Preserve
       // the existing fallback in that case instead of recording an arbitrary source substring.
@@ -476,50 +413,23 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   }
 
   state.mapOffsets.push(state.output.length);
-  state.mapPositions.push(position);
   state.mapNames.push(name);
   state.mapSourceOffsets.push(sourceOffset);
 }
 
-/** Whether `position` repeats the source position of the last recorded mapping. */
-function isDuplicateSourceMapping(
-  mapPositions: (Position | undefined)[],
-  mapSourceOffsets: (number | undefined)[],
-  position: Position | undefined,
-  sourceOffset: number | undefined,
-): boolean {
-  const previousSourceOffset = mapSourceOffsets[mapSourceOffsets.length - 1];
-  if (sourceOffset !== undefined && previousSourceOffset !== undefined) {
-    return sourceOffset === previousSourceOffset;
-  }
-  const previous = mapPositions[mapPositions.length - 1];
-  return (
-    previous !== undefined &&
-    position !== undefined &&
-    previous.line === position.line &&
-    previous.column === position.column
-  );
+/** Whether `sourceOffset` repeats the source position of the last recorded mapping. */
+function isDuplicateSourceMapping(mapSourceOffsets: number[], sourceOffset: number): boolean {
+  return mapSourceOffsets[mapSourceOffsets.length - 1] === sourceOffset;
 }
 
 /** Whether `sourceOffset` can be converted using the supplied original source text. */
-function isUsableSourceOffset(state: State, sourceOffset: number | undefined): boolean {
+function isUsableSourceOffset(state: State, sourceOffset: number): boolean {
   return (
-    sourceOffset !== undefined &&
-    state.sourceText !== undefined &&
-    sourceOffset >= 0 &&
-    sourceOffset <= state.sourceText.length
+    state.sourceText !== undefined && sourceOffset >= 0 && sourceOffset <= state.sourceText.length
   );
 }
 
-/** Convert a loc position to an offset, caching the source line table on first use. */
-function sourceOffsetAtLoc(state: State, position: Position): number | undefined {
-  const { sourceText } = state;
-  if (sourceText === undefined) return undefined;
-  const lineStarts = state.sourceLineStarts ?? (state.sourceLineStarts = getLineStarts(sourceText));
-  return offsetAtPosition(sourceText, lineStarts, position);
-}
-
-/** Recover the original identifier spelling from a validated ESTree source range. */
+/** Recover the original identifier spelling from a validated source range. */
 function originalNameFromSource(sourceText: string, node: MappableNode): string | undefined {
   const range = getSourceRange(node);
   if (range === undefined || range[1] > sourceText.length) return undefined;

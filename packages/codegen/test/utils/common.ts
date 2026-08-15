@@ -21,9 +21,6 @@ import { expect } from "vitest";
 
 import { printSync } from "../../dist/index.js";
 
-import type { Position } from "../../dist/index.js";
-import type { Program } from "oxc-parser";
-
 export const ROOT_DIR_PATH = pathJoin(import.meta.dirname, "../../../..");
 
 // The fixture suites, all of them git submodules of this repo. `just submodules` clones them.
@@ -71,50 +68,6 @@ export function getEcmaScriptLineTable(sourceText: string): {
 
   lines.push(sourceText.slice(lineStart));
   return { lines, lineStarts };
-}
-
-/**
- * Add ESTree `loc` data to every AST node from its UTF-16 `start` / `end` offsets.
- *
- * `oxc-parser` deliberately does not materialize `loc`; the JavaScript code generator accepts ASTs
- * from parsers which do. Source maps therefore need the same positions synthesized for conformance.
- */
-export function addSourceLocations(program: Program, sourceText: string): void {
-  const { lineStarts } = getEcmaScriptLineTable(sourceText);
-
-  const positionAt = (offset: number): Position => {
-    let low = 0;
-    let high = lineStarts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      if (lineStarts[middle] <= offset) low = middle;
-      else high = middle - 1;
-    }
-    return { line: low + 1, column: offset - lineStarts[low] };
-  };
-
-  const seen = new Set<object>();
-  const stack: unknown[] = [program];
-  while (stack.length > 0) {
-    const value = stack.pop();
-    if (value === null || typeof value !== "object" || seen.has(value)) continue;
-    seen.add(value);
-
-    if (Array.isArray(value)) {
-      for (const child of value) stack.push(child);
-      continue;
-    }
-
-    const node = value as Record<string, unknown>;
-    if (typeof node.type === "string" && typeof node.start === "number") {
-      node.loc = { start: positionAt(node.start), end: positionAt(node.end as number) };
-    }
-    for (const key in node) {
-      if (key === "loc" || key === "parent") continue;
-      const child = node[key];
-      if (child !== null && typeof child === "object") stack.push(child);
-    }
-  }
 }
 
 /**
@@ -174,8 +127,8 @@ export function checkFixture(
     expect(actual, `preserveParens: ${preserveParens}`).toBe(expected.code);
 
     // Source maps use the maps-enabled build, which is compiled separately from the normal
-    // printer. Source offsets are converted at the end; no `loc` synthesis is required here.
-    // Compare both its code and complete Source Map v3 output against Rust.
+    // printer. Source offsets are converted at the end. Compare both its code and complete
+    // Source Map v3 output against Rust.
     const { code: actualWithSourceMap, map } = printSync(program, {
       ts,
       jsx,

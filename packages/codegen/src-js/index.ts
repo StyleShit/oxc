@@ -25,7 +25,7 @@ import { State } from "./state.ts";
 import type { CodegenResult, Options } from "./print/options.ts";
 import type * as ESTree from "../../../npm/oxc-types/types.d.ts";
 
-export type { CodegenResult, Options, Position, SourceMap } from "./print/options.ts";
+export type { CodegenResult, Options, SourceMap } from "./print/options.ts";
 
 /**
  * All printer builds are compiled from `print/index.ts`, so they share its exports.

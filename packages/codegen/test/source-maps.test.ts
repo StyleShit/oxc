@@ -5,8 +5,7 @@
 // diff: positions stay in bounds and ordered, indentation is respected, identifier text agrees,
 // and turning source maps on does not change the generated code.
 //
-// Most tests use source offsets directly. Focused cases synthesize `loc` to cover external ESTree
-// producers and the historical start-only location shape.
+// Mappings use Oxc `start` / `end` offsets or TS-ESTree `range` tuples.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join as pathJoin } from "node:path";
@@ -14,7 +13,7 @@ import { parseSync } from "oxc-parser";
 import { beforeAll, describe, expect, test } from "vitest";
 
 import { printSync } from "../dist/index.js";
-import { addSourceLocations, checkFixture, getEcmaScriptLineTable } from "./utils/common.ts";
+import { checkFixture, getEcmaScriptLineTable } from "./utils/common.ts";
 
 import type { Program } from "oxc-parser";
 import type { SourceMap } from "../dist/index.js";
@@ -98,7 +97,7 @@ describe("Rust conformance", () => {
 
   test("invalid source ranges fall back to the printed name", () => {
     const code = "const name = 0;";
-    const program = parseWithLocs("invalid-range.js", code);
+    const program = parseProgram("invalid-range.js", code);
     const statement = program.body[0];
     if (statement.type !== "VariableDeclaration") throw new Error("Expected variable declaration");
     const identifier = statement.declarations[0].id;
@@ -117,7 +116,7 @@ describe("Rust conformance", () => {
 
   test("in-bounds non-identifier ranges fall back to the printed name", () => {
     const code = "const name = 0;";
-    const program = parseWithLocs("stale-range.js", code);
+    const program = parseProgram("stale-range.js", code);
     const statement = program.body[0];
     if (statement.type !== "VariableDeclaration") throw new Error("Expected variable declaration");
     const identifier = statement.declarations[0].id;
@@ -139,7 +138,7 @@ describe("Rust conformance", () => {
 
   test("TS-ESTree ranges preserve original names", () => {
     const code = "const \\u0061 = plain;";
-    const program = parseWithLocs("ts-estree-range.js", code);
+    const program = parseProgram("ts-estree-range.js", code);
     replaceOffsetsWithRanges(program);
 
     const { map } = printSync(program, {
@@ -150,50 +149,9 @@ describe("Rust conformance", () => {
     expect(map?.names).toEqual(["\\u0061"]);
   });
 
-  test("start-only locations continue to emit mappings", () => {
-    const code = "const value = { nested: 1 };";
-    const program = parseWithLocs("start-only.js", code);
-    const expected = printSync(program).code;
-    removeLocationEnds(program);
-
-    const { code: actual, map } = printSync(program, {
-      sourcemap: true,
-      sourceFileName: "start-only.js",
-    });
-    expect(actual).toBe(expected);
-    expect(decodeSourceMap(map!).length).toBeGreaterThan(0);
-  });
-
-  test.each([
-    { name: "first line", prefix: "", line: 1 },
-    { name: "LF", prefix: "foo;\n", line: 2 },
-    { name: "CR", prefix: "foo;\r", line: 2 },
-    { name: "CRLF", prefix: "foo;\r\n", line: 2 },
-    { name: "line separator", prefix: "foo;\u2028", line: 2 },
-    { name: "paragraph separator", prefix: "foo;\u2029", line: 2 },
-  ])("loc-only astral ends map to the code point start after $name", ({ prefix, line }) => {
-    const code = `${prefix}new 𐐀;`;
-    const program = parseWithLocs("loc-only-astral.js", code);
-    removeSourceOffsets(program);
-
-    const { map } = printSync(program, {
-      sourcemap: true,
-      sourceFileName: "loc-only-astral.js",
-      sourceText: code,
-    });
-    expect(decodeSourceMap(map!)).toContainEqual(
-      expect.objectContaining({
-        generatedLine: line,
-        generatedColumn: 7,
-        originalLine: line,
-        originalColumn: 4,
-      }),
-    );
-  });
-
   test("returns a source map only when requested", () => {
     const code = "const value = 1;";
-    const program = parseWithLocs("return-map.js", code);
+    const program = parseProgram("return-map.js", code);
     expect(printSync(program).map).toBeUndefined();
 
     const { map } = printSync(program, {
@@ -316,7 +274,7 @@ function decodeVlqSegment(segment: string): number[] {
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /**
- * Parse a fixture without materializing `loc`.
+ * Parse a fixture.
  *
  * @param name - Fixture filename
  * @param code - Source text
@@ -326,64 +284,6 @@ function parseProgram(name: string, code: string): Program {
   const { program, errors } = parseSync(name, code, PARSE_OPTIONS);
   if (errors.length > 0) throw new Error(`parse ${name}: ${errors[0].message}`);
   return program;
-}
-
-/** Parse a fixture and add `loc` to model external ESTree producers. */
-function parseWithLocs(name: string, code: string): Program {
-  const program = parseProgram(name, code);
-  addSourceLocations(program, code);
-  return program;
-}
-
-/** Remove every `loc.end` to model producers which provide start locations only. */
-function removeLocationEnds(root: object): void {
-  const seen = new Set<object>();
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const value = stack.pop();
-    if (value === null || typeof value !== "object" || seen.has(value)) continue;
-    seen.add(value);
-
-    if (Array.isArray(value)) {
-      for (const child of value) stack.push(child);
-      continue;
-    }
-
-    const record = value as Record<string, unknown>;
-    const { loc } = record;
-    if (loc !== null && typeof loc === "object") delete (loc as { end?: unknown }).end;
-    for (const key in record) {
-      if (key === "loc" || key === "parent") continue;
-      const child = record[key];
-      if (child !== null && typeof child === "object") stack.push(child);
-    }
-  }
-}
-
-/** Remove every source offset while retaining `loc`. */
-function removeSourceOffsets(root: object): void {
-  const seen = new Set<object>();
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const value = stack.pop();
-    if (value === null || typeof value !== "object" || seen.has(value)) continue;
-    seen.add(value);
-
-    if (Array.isArray(value)) {
-      for (const child of value) stack.push(child);
-      continue;
-    }
-
-    const record = value as Record<string, unknown>;
-    delete record.start;
-    delete record.end;
-    delete record.range;
-    for (const key in record) {
-      if (key === "loc" || key === "parent") continue;
-      const child = record[key];
-      if (child !== null && typeof child === "object") stack.push(child);
-    }
-  }
 }
 
 /** Replace Oxc-style `start` / `end` offsets with TS-ESTree `range` tuples. */
@@ -407,9 +307,8 @@ function replaceOffsetsWithRanges(root: object): void {
       delete record.start;
       delete record.end;
     }
-    delete record.loc;
     for (const key in record) {
-      if (key === "loc" || key === "parent" || key === "range") continue;
+      if (key === "parent" || key === "range") continue;
       const child = record[key];
       if (child !== null && typeof child === "object") stack.push(child);
     }
@@ -571,7 +470,7 @@ describe("indent option", () => {
   test.each(
     INDENT_CASES.map((indent) => ({ label: JSON.stringify(indent) ?? "undefined", indent })),
   )("indent=$label", ({ indent }) => {
-    const program = parseWithLocs("indent.js", INLINE_JS);
+    const program = parseProgram("indent.js", INLINE_JS);
     const { code: out, map } = printSync(program, {
       indent: indent as string | undefined,
       sourcemap: true,
