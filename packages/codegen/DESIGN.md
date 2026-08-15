@@ -68,7 +68,6 @@ The conformance suites check this on every fixture. It is what makes the two pri
 - No minify mode.
 - No support for comments.
 - No symbol mangling.
-- Source map output is checked against Rust across all conformance fixtures.
 
 Many of these features can be added in future, and we should be able to do so without _much_ impact on performance.
 
