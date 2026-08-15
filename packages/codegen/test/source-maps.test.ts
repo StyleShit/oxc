@@ -5,7 +5,8 @@
 // diff: positions stay in bounds and ordered, indentation is respected, identifier text agrees,
 // and turning source maps on does not change the generated code.
 //
-// `oxc-parser` emits no `loc`, so it is synthesized here from `start` / `end` offsets.
+// Most tests use source offsets directly. Focused cases synthesize `loc` to cover external ESTree
+// producers and the historical start-only location shape.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join as pathJoin } from "node:path";
@@ -288,15 +289,21 @@ function decodeVlqSegment(segment: string): number[] {
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /**
- * Parse a fixture and add a `loc` to every node.
+ * Parse a fixture without materializing `loc`.
  *
  * @param name - Fixture filename
  * @param code - Source text
  * @returns The AST
  */
-function parseWithLocs(name: string, code: string): Program {
+function parseProgram(name: string, code: string): Program {
   const { program, errors } = parseSync(name, code, PARSE_OPTIONS);
   if (errors.length > 0) throw new Error(`parse ${name}: ${errors[0].message}`);
+  return program;
+}
+
+/** Parse a fixture and add `loc` to model external ESTree producers. */
+function parseWithLocs(name: string, code: string): Program {
+  const program = parseProgram(name, code);
   addSourceLocations(program, code);
   return program;
 }
@@ -347,6 +354,7 @@ function replaceOffsetsWithRanges(root: object): void {
       delete record.start;
       delete record.end;
     }
+    delete record.loc;
     for (const key in record) {
       if (key === "loc" || key === "parent" || key === "range") continue;
       const child = record[key];
@@ -377,7 +385,7 @@ for (const fixture of FIXTURES) {
 
     beforeAll(() => {
       const code = fixture.code as string;
-      const program = parseWithLocs(fixture.name, code);
+      const program = parseProgram(fixture.name, code);
       const { jsx, ts } = fixture;
 
       // Both builds through the public API - `printSync` picks the maps build when `sourcemap`

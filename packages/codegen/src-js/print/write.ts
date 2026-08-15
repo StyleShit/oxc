@@ -352,9 +352,19 @@ export function markWithMapAtStartOffset(
   node: MappableNode,
   columnOffset: number,
 ): void {
-  if (!SOURCEMAPS || node.loc == null) return;
-  const { start, end } = node.loc;
-  if (end !== undefined && start.line === end.line && start.column === end.column) return;
+  if (!SOURCEMAPS) return;
+  const sourceRange = getSourceRange(node);
+  if (sourceRange !== undefined && sourceRange[0] === sourceRange[1]) return;
+
+  const { loc } = node;
+  if (
+    sourceRange === undefined &&
+    loc?.end !== undefined &&
+    loc.start.line === loc.end.line &&
+    loc.start.column === loc.end.column
+  ) {
+    return;
+  }
 
   debugAssert(
     state.mapOffsets !== null &&
@@ -363,9 +373,14 @@ export function markWithMapAtStartOffset(
       state.mapSourceOffsets !== null,
     "Source map arrays should exist when source maps are enabled",
   );
-  const position = { line: start.line, column: start.column + columnOffset };
-  const sourceRange = getSourceRange(node);
   const sourceOffset = sourceRange === undefined ? undefined : sourceRange[0] + columnOffset;
+  const canUseOffset = isUsableSourceOffset(state, sourceOffset);
+  const position = canUseOffset
+    ? undefined
+    : loc == null
+      ? undefined
+      : { line: loc.start.line, column: loc.start.column + columnOffset };
+  if (!canUseOffset && position === undefined) return;
   if (
     isDuplicateSourceMapping(state.mapPositions, state.mapSourceOffsets, position, sourceOffset)
   ) {
@@ -380,12 +395,19 @@ export function markWithMapAtStartOffset(
 
 /** Record one mapping, if source maps and a non-empty location are available. */
 function recordSourceMapping(state: State, node: MappableNode, location: false | 1 | 2 | 3): void {
-  if (!SOURCEMAPS || node.loc == null) return;
-
-  const { start, end } = node.loc;
+  if (!SOURCEMAPS) return;
   const sourceRange = getSourceRange(node);
-  if (end !== undefined && start.line === end.line && start.column === end.column) return;
-  if ((location === 1 || location === 2) && end === undefined) return;
+  if (sourceRange !== undefined && sourceRange[0] === sourceRange[1]) return;
+
+  const { loc } = node;
+  if (
+    sourceRange === undefined &&
+    loc?.end !== undefined &&
+    loc.start.line === loc.end.line &&
+    loc.start.column === loc.end.column
+  ) {
+    return;
+  }
 
   debugAssert(
     state.mapOffsets !== null &&
@@ -395,25 +417,34 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
     "Source map arrays should exist when source maps are enabled",
   );
 
-  let position: Position;
+  let position: Position | undefined;
   let sourceOffset: number | undefined;
   if (location === 1) {
-    // Checked above; this narrows `end` for TypeScript.
-    debugAssert(end !== undefined);
-    debugAssert(end.column > 0, "An end mapping should have a preceding source code point");
-    position = positionBeforeEnd(state, node, end);
     sourceOffset = sourceRange === undefined ? undefined : sourceRange[1] - 1;
+    if (!isUsableSourceOffset(state, sourceOffset)) {
+      const end = loc?.end;
+      if (end === undefined) return;
+      debugAssert(end.column > 0, "An end mapping should have a preceding source code point");
+      position = positionBeforeEnd(state, node, end);
+    }
   } else if (location === 2) {
-    // Checked above; this narrows `end` for TypeScript.
-    debugAssert(end !== undefined);
-    position = end;
     sourceOffset = sourceRange?.[1];
+    if (!isUsableSourceOffset(state, sourceOffset)) {
+      position = loc?.end;
+      if (position === undefined) return;
+    }
   } else if (location === false) {
-    position = start;
     sourceOffset = sourceRange?.[0];
+    if (!isUsableSourceOffset(state, sourceOffset)) {
+      position = loc?.start;
+      if (position === undefined) return;
+    }
   } else {
-    position = start;
     sourceOffset = sourceRange?.[0];
+    if (!isUsableSourceOffset(state, sourceOffset)) {
+      position = loc?.start;
+      if (position === undefined) return;
+    }
   }
 
   // `oxc_codegen` suppresses consecutive source positions as it records them. Do this before
@@ -470,9 +501,9 @@ function positionBeforeEnd(state: State, node: MappableNode, end: Position): Pos
 
 /** Whether `position` repeats the source position of the last recorded mapping. */
 function isDuplicateSourceMapping(
-  mapPositions: Position[],
+  mapPositions: (Position | undefined)[],
   mapSourceOffsets: (number | undefined)[],
-  position: Position,
+  position: Position | undefined,
   sourceOffset: number | undefined,
 ): boolean {
   const previousSourceOffset = mapSourceOffsets[mapSourceOffsets.length - 1];
@@ -480,7 +511,22 @@ function isDuplicateSourceMapping(
     return sourceOffset === previousSourceOffset;
   }
   const previous = mapPositions[mapPositions.length - 1];
-  return previous != null && previous.line === position.line && previous.column === position.column;
+  return (
+    previous !== undefined &&
+    position !== undefined &&
+    previous.line === position.line &&
+    previous.column === position.column
+  );
+}
+
+/** Whether `sourceOffset` can be converted using the supplied original source text. */
+function isUsableSourceOffset(state: State, sourceOffset: number | undefined): boolean {
+  return (
+    sourceOffset !== undefined &&
+    state.sourceText !== undefined &&
+    sourceOffset >= 0 &&
+    sourceOffset <= state.sourceText.length
+  );
 }
 
 /** Recover the original identifier spelling from a validated ESTree source range. */

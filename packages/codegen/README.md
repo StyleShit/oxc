@@ -103,7 +103,7 @@ const { code, map } = printSync(program, {
 | `ts`                  | `boolean` | `false` | Select the printer that supports TypeScript nodes                |
 | `sourcemap`           | `boolean` | `false` | Return a Source Map v3 object in `map`                           |
 | `sourceFileName`      | `string`  | `""`    | Original source filename recorded in the source map              |
-| `sourceText`          | `string`  | -       | Original source text and source-map content                      |
+| `sourceText`          | `string`  | -       | Original text for offset conversion, names, and map content      |
 
 ## Why pure JavaScript?
 

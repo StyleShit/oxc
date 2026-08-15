@@ -86,7 +86,8 @@ export class State {
   // Deferred source mappings.
   // Either all 4 are arrays, or all 4 are `null` (when sourcemap generation is disabled).
   declare mapOffsets: number[] | null;
-  declare mapPositions: Position[] | null;
+  // Original positions are retained only as a fallback for nodes without usable source offsets.
+  declare mapPositions: (Position | undefined)[] | null;
   declare mapNames: (string | undefined)[] | null;
   declare mapSourceOffsets: (number | undefined)[] | null;
 

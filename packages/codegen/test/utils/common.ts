@@ -174,8 +174,8 @@ export function checkFixture(
     expect(actual, `preserveParens: ${preserveParens}`).toBe(expected.code);
 
     // Source maps use the maps-enabled build, which is compiled separately from the normal
-    // printer. Compare both its code and complete Source Map v3 output against Rust.
-    addSourceLocations(program, sourceText);
+    // printer. Source offsets are converted at the end; no `loc` synthesis is required here.
+    // Compare both its code and complete Source Map v3 output against Rust.
     const { code: actualWithSourceMap, map } = printSync(program, {
       ts,
       jsx,
