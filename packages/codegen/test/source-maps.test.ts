@@ -475,6 +475,7 @@ describe("indent option", () => {
       indent: indent as string | undefined,
       sourcemap: true,
       sourceFileName: "indent.js",
+      sourceText: INLINE_JS,
     });
 
     const expectedIndent = typeof indent === "string" && /^[ \t]+$/.test(indent) ? indent : "\t";
@@ -490,8 +491,10 @@ describe("indent option", () => {
     }
 
     // No mapping points into an indent run
+    const mappings = decodeSourceMap(map!);
+    expect(mappings.length).toBeGreaterThan(0);
     let insideIndent = null;
-    for (const mapping of decodeSourceMap(map!)) {
+    for (const mapping of mappings) {
       const lead = /^[\t ]*/.exec(lines[mapping.generatedLine - 1])![0].length;
       if (mapping.generatedColumn !== 0 && mapping.generatedColumn < lead) {
         insideIndent = `${mapping.generatedLine}:${mapping.generatedColumn}`;
