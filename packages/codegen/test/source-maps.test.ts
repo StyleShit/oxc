@@ -136,6 +136,19 @@ describe("Rust conformance", () => {
     expect(mappings).not.toContainEqual(expect.objectContaining({ name: "" }));
   });
 
+  test("TS-ESTree ranges preserve original names", () => {
+    const code = "const \\u0061 = plain;";
+    const program = parseWithLocs("ts-estree-range.js", code);
+    replaceOffsetsWithRanges(program);
+
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "ts-estree-range.js",
+      sourceText: code,
+    });
+    expect(map?.names).toEqual(["\\u0061"]);
+  });
+
   test("start-only locations continue to emit mappings", () => {
     const code = "const value = { nested: 1 };";
     const program = parseWithLocs("start-only.js", code);
@@ -307,6 +320,35 @@ function removeLocationEnds(root: object): void {
     if (loc !== null && typeof loc === "object") delete (loc as { end?: unknown }).end;
     for (const key in record) {
       if (key === "loc" || key === "parent") continue;
+      const child = record[key];
+      if (child !== null && typeof child === "object") stack.push(child);
+    }
+  }
+}
+
+/** Replace Oxc-style `start` / `end` offsets with TS-ESTree `range` tuples. */
+function replaceOffsetsWithRanges(root: object): void {
+  const seen = new Set<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+
+    if (Array.isArray(value)) {
+      for (const child of value) stack.push(child);
+      continue;
+    }
+
+    const record = value as Record<string, unknown>;
+    const { start, end } = record;
+    if (typeof start === "number" && typeof end === "number") {
+      record.range = [start, end];
+      delete record.start;
+      delete record.end;
+    }
+    for (const key in record) {
+      if (key === "loc" || key === "parent" || key === "range") continue;
       const child = record[key];
       if (child !== null && typeof child === "object") stack.push(child);
     }

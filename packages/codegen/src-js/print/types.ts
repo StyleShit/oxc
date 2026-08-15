@@ -120,5 +120,6 @@ export interface MappableNode {
   name?: unknown;
   start?: number;
   end?: number;
+  range?: readonly [number, number];
   loc?: { start: Position; end?: Position } | null;
 }

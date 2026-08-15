@@ -364,7 +364,8 @@ export function markWithMapAtStartOffset(
     "Source map arrays should exist when source maps are enabled",
   );
   const position = { line: start.line, column: start.column + columnOffset };
-  const sourceOffset = typeof node.start === "number" ? node.start + columnOffset : undefined;
+  const sourceRange = getSourceRange(node);
+  const sourceOffset = sourceRange === undefined ? undefined : sourceRange[0] + columnOffset;
   if (
     isDuplicateSourceMapping(state.mapPositions, state.mapSourceOffsets, position, sourceOffset)
   ) {
@@ -382,6 +383,7 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   if (!SOURCEMAPS || node.loc == null) return;
 
   const { start, end } = node.loc;
+  const sourceRange = getSourceRange(node);
   if (end !== undefined && start.line === end.line && start.column === end.column) return;
   if ((location === 1 || location === 2) && end === undefined) return;
 
@@ -400,18 +402,18 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
     debugAssert(end !== undefined);
     debugAssert(end.column > 0, "An end mapping should have a preceding source code point");
     position = positionBeforeEnd(state, node, end);
-    sourceOffset = typeof node.end === "number" ? node.end - 1 : undefined;
+    sourceOffset = sourceRange === undefined ? undefined : sourceRange[1] - 1;
   } else if (location === 2) {
     // Checked above; this narrows `end` for TypeScript.
     debugAssert(end !== undefined);
     position = end;
-    sourceOffset = node.end;
+    sourceOffset = sourceRange?.[1];
   } else if (location === false) {
     position = start;
-    sourceOffset = node.start;
+    sourceOffset = sourceRange?.[0];
   } else {
     position = start;
-    sourceOffset = node.start;
+    sourceOffset = sourceRange?.[0];
   }
 
   // `oxc_codegen` suppresses consecutive source positions as it records them. Do this before
@@ -426,12 +428,7 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   if (location === false) {
     const printedName = typeof node.name === "string" ? node.name : undefined;
     const { sourceText } = state;
-    if (
-      printedName !== undefined &&
-      sourceText !== undefined &&
-      node.start !== undefined &&
-      node.end !== undefined
-    ) {
+    if (printedName !== undefined && sourceText !== undefined && sourceRange !== undefined) {
       const originalName = originalNameFromSource(sourceText, node);
       // A transformed or hand-authored AST can carry ranges unrelated to `sourceText`. Preserve
       // the existing fallback in that case instead of recording an arbitrary source substring.
@@ -456,7 +453,7 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
 function positionBeforeEnd(state: State, node: MappableNode, end: Position): Position {
   let width = 1;
   const { sourceText } = state;
-  const offset = node.end;
+  const offset = getSourceRange(node)?.[1];
   if (
     sourceText !== undefined &&
     typeof offset === "number" &&
@@ -488,18 +485,9 @@ function isDuplicateSourceMapping(
 
 /** Recover the original identifier spelling from a validated ESTree source range. */
 function originalNameFromSource(sourceText: string, node: MappableNode): string | undefined {
-  const { start, end } = node;
-  if (
-    typeof start !== "number" ||
-    typeof end !== "number" ||
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    start < 0 ||
-    end < start ||
-    end > sourceText.length
-  ) {
-    return undefined;
-  }
+  const range = getSourceRange(node);
+  if (range === undefined || range[1] > sourceText.length) return undefined;
+  const [start, end] = range;
 
   // JSX identifiers admit `-`, which is not an ECMAScript identifier character. Their spans do
   // not absorb TypeScript annotations, so the ESTree end offset is already exact.
@@ -530,6 +518,27 @@ function originalNameFromSource(sourceText: string, node: MappableNode): string 
   }
 
   return index === identifierStart ? undefined : sourceText.slice(start, index);
+}
+
+/** Read a validated source range from Oxc/Acorn offsets or TS-ESTree's `range` tuple. */
+function getSourceRange(node: MappableNode): readonly [number, number] | undefined {
+  let start: number | undefined;
+  let end: number | undefined;
+  if (typeof node.start === "number" && typeof node.end === "number") {
+    start = node.start;
+    end = node.end;
+  } else if (node.range !== undefined) {
+    [start, end] = node.range;
+  }
+
+  return start !== undefined &&
+    end !== undefined &&
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) &&
+    start >= 0 &&
+    end >= start
+    ? [start, end]
+    : undefined;
 }
 
 /** Return the UTF-16 length of a `\\u` identifier escape within `end`, or `0` if invalid. */
