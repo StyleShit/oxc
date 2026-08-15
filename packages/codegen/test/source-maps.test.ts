@@ -164,6 +164,33 @@ describe("Rust conformance", () => {
     expect(decodeSourceMap(map!).length).toBeGreaterThan(0);
   });
 
+  test.each([
+    { name: "first line", prefix: "", line: 1 },
+    { name: "LF", prefix: "foo;\n", line: 2 },
+    { name: "CR", prefix: "foo;\r", line: 2 },
+    { name: "CRLF", prefix: "foo;\r\n", line: 2 },
+    { name: "line separator", prefix: "foo;\u2028", line: 2 },
+    { name: "paragraph separator", prefix: "foo;\u2029", line: 2 },
+  ])("loc-only astral ends map to the code point start after $name", ({ prefix, line }) => {
+    const code = `${prefix}new 𐐀;`;
+    const program = parseWithLocs("loc-only-astral.js", code);
+    removeSourceOffsets(program);
+
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "loc-only-astral.js",
+      sourceText: code,
+    });
+    expect(decodeSourceMap(map!)).toContainEqual(
+      expect.objectContaining({
+        generatedLine: line,
+        generatedColumn: 7,
+        originalLine: line,
+        originalColumn: 4,
+      }),
+    );
+  });
+
   test("returns a source map only when requested", () => {
     const code = "const value = 1;";
     const program = parseWithLocs("return-map.js", code);
@@ -325,6 +352,32 @@ function removeLocationEnds(root: object): void {
     const record = value as Record<string, unknown>;
     const { loc } = record;
     if (loc !== null && typeof loc === "object") delete (loc as { end?: unknown }).end;
+    for (const key in record) {
+      if (key === "loc" || key === "parent") continue;
+      const child = record[key];
+      if (child !== null && typeof child === "object") stack.push(child);
+    }
+  }
+}
+
+/** Remove every source offset while retaining `loc`. */
+function removeSourceOffsets(root: object): void {
+  const seen = new Set<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+
+    if (Array.isArray(value)) {
+      for (const child of value) stack.push(child);
+      continue;
+    }
+
+    const record = value as Record<string, unknown>;
+    delete record.start;
+    delete record.end;
+    delete record.range;
     for (const key in record) {
       if (key === "loc" || key === "parent") continue;
       const child = record[key];

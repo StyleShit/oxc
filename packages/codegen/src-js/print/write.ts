@@ -4,6 +4,7 @@
 // `state.last` records what was written last by category, not the last character itself.
 
 import { debugAssert } from "../asserts.ts";
+import { getLineStarts, offsetAtPosition } from "./source_position.ts";
 
 import type { MappableNode } from "./types.ts";
 import type { Position } from "./options.ts";
@@ -420,13 +421,13 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   let position: Position | undefined;
   let sourceOffset: number | undefined;
   if (location === 1) {
-    sourceOffset = sourceRange === undefined ? undefined : sourceRange[1] - 1;
-    if (!isUsableSourceOffset(state, sourceOffset)) {
-      const end = loc?.end;
-      if (end === undefined) return;
-      debugAssert(end.column > 0, "An end mapping should have a preceding source code point");
-      position = positionBeforeEnd(state, node, end);
+    sourceOffset = sourceRange?.[1];
+    if (sourceOffset === undefined && loc?.end !== undefined) {
+      sourceOffset = sourceOffsetAtLoc(state, loc.end);
     }
+    if (sourceOffset === undefined || sourceOffset === 0) return;
+    sourceOffset--;
+    if (!isUsableSourceOffset(state, sourceOffset)) return;
   } else if (location === 2) {
     sourceOffset = sourceRange?.[1];
     if (!isUsableSourceOffset(state, sourceOffset)) {
@@ -480,25 +481,6 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   state.mapSourceOffsets.push(sourceOffset);
 }
 
-/** Move an exclusive source end back to the start of its final Unicode code point. */
-function positionBeforeEnd(state: State, node: MappableNode, end: Position): Position {
-  let width = 1;
-  const { sourceText } = state;
-  const offset = getSourceRange(node)?.[1];
-  if (
-    sourceText !== undefined &&
-    typeof offset === "number" &&
-    Number.isSafeInteger(offset) &&
-    offset >= 2 &&
-    offset <= sourceText.length
-  ) {
-    const last = sourceText.charCodeAt(offset - 1);
-    const previous = sourceText.charCodeAt(offset - 2);
-    if (last >= 0xdc00 && last <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) width = 2;
-  }
-  return { line: end.line, column: end.column - width };
-}
-
 /** Whether `position` repeats the source position of the last recorded mapping. */
 function isDuplicateSourceMapping(
   mapPositions: (Position | undefined)[],
@@ -527,6 +509,14 @@ function isUsableSourceOffset(state: State, sourceOffset: number | undefined): b
     sourceOffset >= 0 &&
     sourceOffset <= state.sourceText.length
   );
+}
+
+/** Convert a loc position to an offset, caching the source line table on first use. */
+function sourceOffsetAtLoc(state: State, position: Position): number | undefined {
+  const { sourceText } = state;
+  if (sourceText === undefined) return undefined;
+  const lineStarts = state.sourceLineStarts ?? (state.sourceLineStarts = getLineStarts(sourceText));
+  return offsetAtPosition(sourceText, lineStarts, position);
 }
 
 /** Recover the original identifier spelling from a validated ESTree source range. */

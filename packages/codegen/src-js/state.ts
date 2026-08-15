@@ -93,6 +93,8 @@ export class State {
 
   // Original source text, used to preserve names in source maps when the caller provides it.
   declare sourceText: string | undefined;
+  // Lazily built only when a loc-only node needs conversion back to an absolute source offset.
+  declare sourceLineStarts: number[] | undefined;
 
   constructor(options: Options) {
     this.output = "";
@@ -135,6 +137,7 @@ export class State {
     this.last = CAT_OTHER;
     this.lastWasPostfixClose = false;
     this.sourceText = options.sourceText;
+    this.sourceLineStarts = undefined;
 
     // Debug-only fields for checking `last` is correct on both writes and reads
     if (DEBUG) {
