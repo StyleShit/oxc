@@ -498,26 +498,33 @@ function originalNameFromSource(sourceText: string, node: MappableNode): string 
 
   // JSX identifiers admit `-`, which is not an ECMAScript identifier character. Their spans do
   // not absorb TypeScript annotations, so the ESTree end offset is already exact.
-  if (node.type === "JSXIdentifier") return sourceText.slice(start, end);
+  if (node.type === "JSXIdentifier") {
+    const originalName = sourceText.slice(start, end);
+    return JSX_IDENTIFIER_REGEX.test(originalName) ? originalName : undefined;
+  }
 
   let index = start;
   if (index < end && sourceText.charCodeAt(index) === 35) index++; // `#` in a private identifier
+  const identifierStart = index;
 
   while (index < end) {
+    const matcher = index === identifierStart ? IDENT_START_REGEX : IDENT_CONTINUE_REGEX;
     if (sourceText.charCodeAt(index) === 92) {
       const length = unicodeEscapeLength(sourceText, index, end);
       if (length === 0) break;
+      const codePoint = unicodeEscapeCodePoint(sourceText, index, length);
+      if (codePoint > 0x10ffff || !matcher.test(String.fromCodePoint(codePoint))) break;
       index += length;
       continue;
     }
 
     const codePoint = sourceText.codePointAt(index) as number;
     const char = String.fromCodePoint(codePoint);
-    if (!IDENT_CONTINUE_REGEX.test(char)) break;
+    if (!matcher.test(char)) break;
     index += char.length;
   }
 
-  return sourceText.slice(start, index);
+  return index === identifierStart ? undefined : sourceText.slice(start, index);
 }
 
 /** Return the UTF-16 length of a `\\u` identifier escape within `end`, or `0` if invalid. */
@@ -538,6 +545,14 @@ function unicodeEscapeLength(sourceText: string, index: number, end: number): nu
     if (!isHexDigit(sourceText.charCodeAt(cursor))) return 0;
   }
   return escapeEnd - index;
+}
+
+/** Decode the code point in a syntactically valid identifier escape. */
+function unicodeEscapeCodePoint(sourceText: string, index: number, length: number): number {
+  const braced = sourceText.charCodeAt(index + 2) === 123;
+  const digitsStart = index + (braced ? 3 : 2);
+  const digitsEnd = index + length - (braced ? 1 : 0);
+  return Number.parseInt(sourceText.slice(digitsStart, digitsEnd), 16);
 }
 
 /** Whether `code` is an ASCII hexadecimal digit. */
@@ -567,6 +582,8 @@ export function debugAssertLastFresh(state: State): void {
 
 /** Matches a character which can continue an identifier. */
 const IDENT_CONTINUE_REGEX = /[\p{ID_Continue}$\u200C\u200D]/u;
+const IDENT_START_REGEX = /[\p{ID_Start}$_]/u;
+const JSX_IDENTIFIER_REGEX = /^[\p{ID_Start}$_](?:[\p{ID_Continue}$-]|\u200C|\u200D)*$/u;
 
 /**
  * Assert that `last` truthfully describes the end of `code`.

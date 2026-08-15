@@ -110,6 +110,24 @@ describe("Rust conformance", () => {
     printSync(program, { sourceMap, sourceText: code });
     expect(sourceMap.mappings).toContainEqual(expect.objectContaining({ name: "name" }));
   });
+
+  test("in-bounds non-identifier ranges fall back to the printed name", () => {
+    const code = "const name = 0;";
+    const program = parseWithLocs("stale-range.js", code);
+    const statement = program.body[0];
+    if (statement.type !== "VariableDeclaration") throw new Error("Expected variable declaration");
+    const identifier = statement.declarations[0].id;
+    if (identifier.type !== "Identifier") throw new Error("Expected identifier");
+
+    // Simulate a transformed AST whose stale range is in bounds but starts on whitespace.
+    identifier.start = code.indexOf(" ");
+    identifier.end = identifier.start + 1;
+
+    const sourceMap = new Collector("stale-range.js");
+    printSync(program, { sourceMap, sourceText: code });
+    expect(sourceMap.mappings).toContainEqual(expect.objectContaining({ name: "name" }));
+    expect(sourceMap.mappings).not.toContainEqual(expect.objectContaining({ name: "" }));
+  });
 });
 
 interface Fixture {
