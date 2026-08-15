@@ -86,12 +86,21 @@ Prints a complete `Program` or a single statement and returns the generated sour
 when requested, a standard Source Map v3 object.
 
 ```js
+import { printSync } from "oxc-codegen";
+import { parseSync } from "oxc-parser";
+
+const sourceText = "const answer=6*7";
+const { program } = parseSync("input.js", sourceText);
 const { code, map } = printSync(program, {
   sourcemap: true,
   sourceFileName: "input.js",
   sourceText,
 });
 ```
+
+Source-map mappings require `sourceText` and nodes with valid Oxc `start` / `end` offsets or
+TS-ESTree `range` offsets. A manually constructed AST without offsets can still be printed, but its
+source map has an empty `mappings` string.
 
 ### Options
 
