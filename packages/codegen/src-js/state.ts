@@ -83,11 +83,10 @@ export class State {
   // Only used in debug builds. See `debugAssertCategoryMatches`.
   declare lastCharWritten: string;
 
-  // Deferred source mappings.
-  // Either all 3 are arrays, or all 3 are `null` (when sourcemap generation is disabled).
-  declare mapOffsets: number[] | null;
-  declare mapNames: (string | undefined)[] | null;
-  declare mapSourceOffsets: number[] | null;
+  // Deferred source mappings. Generated/source offset pairs exist when source maps are enabled.
+  // Names are sparse, so their index/name pairs exist only if a mapping carries an original name.
+  declare mapPositions: number[] | null;
+  declare mapNames: (number | string)[] | null;
 
   // Original source text, used to preserve names in source maps when the caller provides it.
   declare sourceText: string | undefined;
@@ -143,13 +142,11 @@ export class State {
     // `writeWithMap` records the output offset and original position of every mapped node,
     // and `generateSourceMap` encodes them in one pass at the end.
     if (options.sourcemap !== true) {
-      this.mapOffsets = null;
+      this.mapPositions = null;
       this.mapNames = null;
-      this.mapSourceOffsets = null;
     } else {
-      this.mapOffsets = [];
-      this.mapNames = [];
-      this.mapSourceOffsets = [];
+      this.mapPositions = [];
+      this.mapNames = null;
     }
   }
 }

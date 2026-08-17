@@ -372,16 +372,14 @@ export function markWithMapAtStartOffset(
   }
 
   debugAssert(
-    state.mapOffsets !== null && state.mapNames !== null && state.mapSourceOffsets !== null,
-    "Source map arrays should exist when source maps are enabled",
+    state.mapPositions !== null,
+    "Source map positions should exist when source maps are enabled",
   );
   const sourceOffset = start + columnOffset;
-  if (sourceOffset < 0 || sourceOffset > sourceText.length) return;
-  if (state.mapSourceOffsets[state.mapSourceOffsets.length - 1] === sourceOffset) return;
+  if (!(sourceOffset >= 0 && sourceOffset <= sourceText.length)) return;
+  if (state.mapPositions[state.mapPositions.length - 1] === sourceOffset) return;
 
-  state.mapOffsets.push(state.output.length);
-  state.mapNames.push(undefined);
-  state.mapSourceOffsets.push(sourceOffset);
+  state.mapPositions.push(state.output.length, sourceOffset);
 }
 
 /** Record one mapping, if source maps and a non-empty location are available. */
@@ -407,8 +405,8 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   }
 
   debugAssert(
-    state.mapOffsets !== null && state.mapNames !== null && state.mapSourceOffsets !== null,
-    "Source map arrays should exist when source maps are enabled",
+    state.mapPositions !== null,
+    "Source map positions should exist when source maps are enabled",
   );
 
   let sourceOffset: number;
@@ -419,11 +417,11 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
   } else {
     sourceOffset = start;
   }
-  if (sourceOffset < 0 || sourceOffset > sourceText.length) return;
+  if (!(sourceOffset >= 0 && sourceOffset <= sourceText.length)) return;
 
   // `oxc_codegen` suppresses consecutive source positions as it records them. Do this before
   // recovering a name or retaining the mapping, since member-level marks commonly duplicate keys.
-  if (state.mapSourceOffsets[state.mapSourceOffsets.length - 1] === sourceOffset) return;
+  if (state.mapPositions[state.mapPositions.length - 1] === sourceOffset) return;
 
   let name: string | undefined;
   if (location === false) {
@@ -453,9 +451,11 @@ function recordSourceMapping(state: State, node: MappableNode, location: false |
     }
   }
 
-  state.mapOffsets.push(state.output.length);
-  state.mapNames.push(name);
-  state.mapSourceOffsets.push(sourceOffset);
+  const mappingIndex = state.mapPositions.length >> 1;
+  state.mapPositions.push(state.output.length, sourceOffset);
+  if (name !== undefined) {
+    (state.mapNames ??= []).push(mappingIndex, name);
+  }
 }
 
 /** Recover the original identifier spelling from a validated source range. */

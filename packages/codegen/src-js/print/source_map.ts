@@ -11,17 +11,18 @@ import type { State } from "../state.ts";
 /** Convert deferred mapping data into a standard Source Map v3 object. */
 export function generateSourceMap(state: State, options: Options): SourceMap {
   debugAssert(
-    state.mapOffsets !== null && state.mapNames !== null && state.mapSourceOffsets !== null,
-    "Source map arrays should exist when sourcemap generation is enabled",
+    state.mapPositions !== null,
+    "Source map positions should exist when sourcemap generation is enabled",
   );
 
-  const { output, mapOffsets, mapNames, mapSourceOffsets } = state;
+  const { output, mapPositions, mapNames } = state;
+  const mappingCount = mapPositions.length >> 1;
   const { sourceText } = options;
   debugAssert(
-    sourceText !== undefined || mapOffsets.length === 0,
+    sourceText !== undefined || mappingCount === 0,
     "Mappings should only be recorded when sourceText is available",
   );
-  if (sourceText === undefined || mapOffsets.length === 0) {
+  if (sourceText === undefined || mappingCount === 0) {
     const map: SourceMap = {
       version: 3,
       mappings: "",
@@ -34,7 +35,9 @@ export function generateSourceMap(state: State, options: Options): SourceMap {
 
   const mappingParts: string[] = [];
   const names: string[] = [];
-  const nameIds = new Map<string, number>();
+  let nameIds: Map<string, number> | undefined;
+  let mapNameEntryIndex = 0;
+  let nextNamedMappingIndex = (mapNames?.[0] as number | undefined) ?? Infinity;
 
   let sourceLineStarts: number[] | undefined;
   let sourceScanOffset = 0;
@@ -44,39 +47,45 @@ export function generateSourceMap(state: State, options: Options): SourceMap {
   let lineStart = 0;
   // Proving an output contains only `\n` takes a full scan. Amortize it only when enough mappings
   // will benefit; sparse maps and huge one-line literals stay on the single-pass regexp path.
-  const hasUncommonOutputLineTerminator =
-    mapOffsets.length < MIN_LF_FAST_PATH_MAPPINGS ||
-    output.length > mapOffsets.length * MAX_LF_FAST_PATH_CHARS_PER_MAPPING ||
-    UNCOMMON_LINE_TERMINATOR_REGEX.test(output);
-  let nextLineStart = findNextLineStart(output, 0, hasUncommonOutputLineTerminator);
+  const useOutputLineFeedFastPath =
+    mappingCount >= MIN_LF_FAST_PATH_MAPPINGS &&
+    output.length <= mappingCount * MAX_LF_FAST_PATH_CHARS_PER_MAPPING &&
+    !hasUncommonLineTerminator(output);
+  const useSourceLineFeedFastPath =
+    mappingCount >= MIN_LF_FAST_PATH_MAPPINGS &&
+    sourceText.length <= mappingCount * MAX_LF_FAST_PATH_CHARS_PER_MAPPING &&
+    !hasUncommonLineTerminator(sourceText);
+  let nextLineStart = findNextLineStart(output, 0, useOutputLineFeedFastPath);
   let hasSegmentOnLine = false;
   let previousGeneratedColumn = 0;
   let previousOriginalLine = 0;
   let previousOriginalColumn = 0;
   let previousNameId = 0;
 
-  for (let index = 0; index < mapOffsets.length; index++) {
-    const offset = mapOffsets[index];
+  for (let index = 0, positionIndex = 0; index < mappingCount; index++, positionIndex += 2) {
+    const offset = mapPositions[positionIndex];
     while (offset >= nextLineStart) {
       lineStart = nextLineStart;
-      nextLineStart = findNextLineStart(output, lineStart, hasUncommonOutputLineTerminator);
+      nextLineStart = findNextLineStart(output, lineStart, useOutputLineFeedFastPath);
       previousGeneratedColumn = 0;
       hasSegmentOnLine = false;
       mappingParts.push(";");
     }
 
     const generatedColumn = offset - lineStart;
-    let sourceOffset = mapSourceOffsets[index];
+    let sourceOffset = mapPositions[positionIndex + 1];
     // Rust end mappings use `span.end - 1`, which may land inside a multi-byte code point. The JS
     // equivalent can land on a low surrogate; normalize it back to the code point's start.
-    if (
-      sourceOffset > 0 &&
-      sourceText.charCodeAt(sourceOffset) >= 0xdc00 &&
-      sourceText.charCodeAt(sourceOffset) <= 0xdfff &&
-      sourceText.charCodeAt(sourceOffset - 1) >= 0xd800 &&
-      sourceText.charCodeAt(sourceOffset - 1) <= 0xdbff
-    ) {
-      sourceOffset--;
+    if (sourceOffset > 0) {
+      const char = sourceText.charCodeAt(sourceOffset);
+      if (
+        char >= 0xdc00 &&
+        char <= 0xdfff &&
+        sourceText.charCodeAt(sourceOffset - 1) >= 0xd800 &&
+        sourceText.charCodeAt(sourceOffset - 1) <= 0xdbff
+      ) {
+        sourceOffset--;
+      }
     }
     let originalLine: number;
     let originalColumn: number;
@@ -84,20 +93,33 @@ export function generateSourceMap(state: State, options: Options): SourceMap {
       if (sourceOffset >= sourceScanOffset) {
         // Mappings almost always advance through the source. Scan only the text between this
         // mapping and the last one instead of building a line table for the whole source.
-        while (sourceScanOffset < sourceOffset) {
-          const char = sourceText.charCodeAt(sourceScanOffset);
-          if (char === 13 && sourceText.charCodeAt(sourceScanOffset + 1) === 10) {
-            // An offset on the `\n` of `\r\n` still belongs to the preceding line.
-            if (sourceScanOffset + 1 === sourceOffset) break;
-            sourceScanOffset += 2;
+        if (useSourceLineFeedFastPath) {
+          while (sourceScanOffset < sourceOffset) {
+            const lineBreak = sourceText.indexOf("\n", sourceScanOffset);
+            if (lineBreak === -1 || lineBreak >= sourceOffset) {
+              sourceScanOffset = sourceOffset;
+              break;
+            }
+            sourceScanOffset = lineBreak + 1;
             sourceLine++;
             sourceLineStart = sourceScanOffset;
-          } else if (char === 10 || char === 13 || char === 0x2028 || char === 0x2029) {
-            sourceScanOffset++;
-            sourceLine++;
-            sourceLineStart = sourceScanOffset;
-          } else {
-            sourceScanOffset++;
+          }
+        } else {
+          while (sourceScanOffset < sourceOffset) {
+            const char = sourceText.charCodeAt(sourceScanOffset);
+            if (char === 13 && sourceText.charCodeAt(sourceScanOffset + 1) === 10) {
+              // An offset on the `\n` of `\r\n` still belongs to the preceding line.
+              if (sourceScanOffset + 1 === sourceOffset) break;
+              sourceScanOffset += 2;
+              sourceLine++;
+              sourceLineStart = sourceScanOffset;
+            } else if (char === 10 || char === 13 || char === 0x2028 || char === 0x2029) {
+              sourceScanOffset++;
+              sourceLine++;
+              sourceLineStart = sourceScanOffset;
+            } else {
+              sourceScanOffset++;
+            }
           }
         }
       } else if (
@@ -154,8 +176,9 @@ export function generateSourceMap(state: State, options: Options): SourceMap {
       encodeVlq(originalLine - previousOriginalLine) +
       encodeVlq(originalColumn - previousOriginalColumn);
 
-    const name = mapNames[index];
-    if (name !== undefined) {
+    if (index === nextNamedMappingIndex) {
+      const name = mapNames![mapNameEntryIndex + 1] as string;
+      nameIds ??= new Map<string, number>();
       let nameId = nameIds.get(name);
       if (nameId === undefined) {
         nameId = names.length;
@@ -164,6 +187,8 @@ export function generateSourceMap(state: State, options: Options): SourceMap {
       }
       segment += encodeVlq(nameId - previousNameId);
       previousNameId = nameId;
+      mapNameEntryIndex += 2;
+      nextNamedMappingIndex = (mapNames![mapNameEntryIndex] as number | undefined) ?? Infinity;
     }
 
     if (hasSegmentOnLine) mappingParts.push(",");
@@ -236,6 +261,16 @@ function encodeVlq(value: number): string {
 function encodeVlqSlow(value: number): string {
   let vlq = value < 0 ? -value * 2 + 1 : value * 2;
   let encoded = "";
+  if (vlq <= MAX_BITWISE_VLQ) {
+    do {
+      let digit = vlq & 31;
+      vlq >>>= 5;
+      if (vlq > 0) digit |= 32;
+      encoded += BASE64_CHARS[digit];
+    } while (vlq > 0);
+    return encoded;
+  }
+
   do {
     let digit = vlq % 32;
     vlq = Math.floor(vlq / 32);
@@ -246,12 +281,8 @@ function encodeVlqSlow(value: number): string {
 }
 
 /** Find the UTF-16 offset after the next ECMAScript line terminator. */
-function findNextLineStart(
-  output: string,
-  from: number,
-  hasUncommonLineTerminator: boolean,
-): number {
-  if (!hasUncommonLineTerminator) {
+function findNextLineStart(output: string, from: number, useLineFeedFastPath: boolean): number {
+  if (useLineFeedFastPath) {
     const index = output.indexOf("\n", from);
     return index === -1 ? Infinity : index + 1;
   }
@@ -264,12 +295,24 @@ function findNextLineStart(
   return match === null ? Infinity : match.index + match[0].length;
 }
 
+/** Whether output contains a line terminator other than `\n`. */
+function hasUncommonLineTerminator(output: string): boolean {
+  // V8's specialized substring search is substantially faster than a regexp scan here, even when
+  // all three searches miss. This also avoids allocating regexp match state for the common path.
+  return (
+    output.indexOf("\r") !== -1 ||
+    output.indexOf("\u2028") !== -1 ||
+    output.indexOf("\u2029") !== -1
+  );
+}
+
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const LINE_SEARCH_ITERATIONS = 16;
 const MIN_LF_FAST_PATH_MAPPINGS = 64;
 const MAX_LF_FAST_PATH_CHARS_PER_MAPPING = 256;
 const MAX_BACKWARD_SOURCE_SCAN = 4096;
 const MAX_REPLAYED_SOURCE_SCAN = 16384;
+const MAX_BITWISE_VLQ = 0x7fffffff;
 const VLQ_CACHE_MIN = -64;
 const VLQ_CACHE_MAX = 63;
 const VLQ_CACHE = /* @__PURE__ */ Array.from(
@@ -279,4 +322,3 @@ const VLQ_CACHE = /* @__PURE__ */ Array.from(
 
 // `\r\n` must be one line terminator, rather than two.
 const NEXT_LINE_TERMINATOR_REGEX = /\r\n|[\r\n\u2028\u2029]/g;
-const UNCOMMON_LINE_TERMINATOR_REGEX = /[\r\u2028\u2029]/;
