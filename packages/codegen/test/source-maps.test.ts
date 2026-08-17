@@ -136,6 +136,23 @@ describe("Rust conformance", () => {
     expect(mappings).not.toContainEqual(expect.objectContaining({ name: "" }));
   });
 
+  test("stale identifier ranges preserve the original longer spelling", () => {
+    const code = "const ab = 0;";
+    const program = parseProgram("renamed.js", code);
+    const statement = program.body[0];
+    if (statement.type !== "VariableDeclaration") throw new Error("Expected variable declaration");
+    const identifier = statement.declarations[0].id;
+    if (identifier.type !== "Identifier") throw new Error("Expected identifier");
+    identifier.name = "a";
+
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "renamed.js",
+      sourceText: code,
+    });
+    expect(map?.names).toEqual(["ab"]);
+  });
+
   test("TS-ESTree ranges preserve original names", () => {
     const code = "const \\u0061 = plain;";
     const program = parseProgram("ts-estree-range.js", code);
@@ -147,6 +164,21 @@ describe("Rust conformance", () => {
       sourceText: code,
     });
     expect(map?.names).toEqual(["\\u0061"]);
+  });
+
+  test("handles transformed ASTs whose source locations move backwards", () => {
+    const code = `const first = 1;\n${"\n".repeat(5000)}const second = 2;`;
+    const program = parseProgram("reordered.js", code);
+    program.body.reverse();
+
+    const { map } = printSync(program, {
+      sourcemap: true,
+      sourceFileName: "reordered.js",
+      sourceText: code,
+    });
+    const mappings = decodeSourceMap(map!);
+    expect(mappings.find((mapping) => mapping.generatedLine === 1)?.originalLine).toBe(5002);
+    expect(mappings.find((mapping) => mapping.generatedLine === 2)?.originalLine).toBe(1);
   });
 
   test("returns a source map only when requested", () => {
